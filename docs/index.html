@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Bays Chabad Home</title>
+<style>
+  :root { --blue: #EEF6FC; --line: #D3E6F3; --ink: #0E0E0E; --soft: #46525C; --gold: #D9B43B; --golddark: #7A5C00; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--blue); color: var(--ink); font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 430px; margin: 0 auto; padding: 22px 20px 120px; display: flex; flex-direction: column; gap: 12px; }
+  .eyebrow { font-size: 13px; font-weight: 600; color: var(--golddark); }
+  h1 { margin: 2px 0 0; font-size: 30px; line-height: 1.1; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 8px; font-size: 17px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #E4F0F8; font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .row span:last-child { font-weight: 600; text-align: right; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--soft); margin: 0 0 4px 4px; }
+  input { width: 100%; height: 48px; border-radius: 12px; border: 1px solid #A9CBE2; padding: 0 14px; font: inherit; font-size: 15px; }
+  button { font: inherit; cursor: pointer; }
+  .btn { min-height: 48px; padding: 0 18px; border-radius: 12px; border: 0; background: var(--ink); color: #fff; font-size: 15px; font-weight: 700; }
+  .btn.gold { background: var(--gold); color: var(--ink); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  audio { width: 100%; margin-top: 8px; }
+  .fab { position: fixed; right: 16px; bottom: 24px; width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--ink); background: var(--ink); color: #E6C65A; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(14,14,14,.25); }
+  .fab.on { background: var(--gold); color: var(--ink); border-color: #FBF1CF; }
+  .pill { position: fixed; right: 88px; bottom: 34px; height: 40px; padding: 0 14px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 700; display: none; align-items: center; gap: 8px; }
+  .pill.on { display: flex; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #E6C65A; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <div class="eyebrow">Build test</div>
+    <h1>Bays Chabad Home</h1>
+  </div>
+
+  <section class="card">
+    <h2>Status</h2>
+    <div class="row"><span>Build</span><span id="build"></span></div>
+    <div class="row"><span>Microphone</span><span id="mic">Not tried yet</span></div>
+    <div class="row"><span>Back end</span><span id="backend">Checking</span></div>
+    <div class="row"><span>Last recording</span><span id="last">None</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Recording</h2>
+    <audio id="player" controls hidden></audio>
+    <div style="display:flex; gap:8px; margin-top:10px">
+      <button class="btn gold" id="send" disabled style="flex:1">Send</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <label for="who">Your name</label>
+    <input id="who" autocomplete="off">
+    <label for="pass" style="margin-top:10px">Passphrase</label>
+    <input id="pass" type="password" autocomplete="off">
+  </section>
+</main>
+
+<div class="pill" id="pill"><span class="dot"></span><span id="timer">0:00</span></div>
+<button class="fab" id="fab" aria-label="Record feedback for the app" aria-pressed="false">
+  <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
+</button>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var cfg = window.BCH_CONFIG || {};
+  var MAX_SECONDS = 120;
+  var recorder = null, chunks = [], blob = null, startedAt = 0, tick = null, stream = null;
+
+  $("build").textContent = cfg.build || "unknown";
+
+  // remember name and passphrase on this device only
+  ["who", "pass"].forEach(function (id) {
+    try { $(id).value = localStorage.getItem("bch_" + id) || ""; } catch (e) {}
+    $(id).addEventListener("change", function () { try { localStorage.setItem("bch_" + id, $(id).value); } catch (e) {} });
+  });
+
+  function backendReady() { return !!cfg.backendUrl; }
+  if (!backendReady()) {
+    $("backend").textContent = "Not connected yet";
+  } else {
+    fetch(cfg.backendUrl).then(function (r) { return r.json(); })
+      .then(function (j) { $("backend").textContent = j && j.ok ? "Connected" : "No answer"; })
+      .catch(function () { $("backend").textContent = "No answer"; });
+  }
+
+  function pickType() {
+    var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+    for (var i = 0; i < types.length; i++) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
+    }
+    return "";
+  }
+  function fmt(s) { return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
+
+  function start() {
+    if (!navigator.mediaDevices || !window.MediaRecorder) { $("mic").textContent = "Not supported in this browser"; return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+      stream = s; chunks = [];
+      var type = pickType();
+      recorder = type ? new MediaRecorder(s, { mimeType: type }) : new MediaRecorder(s);
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = finish;
+      recorder.start();
+      startedAt = Date.now();
+      $("mic").textContent = "Working";
+      $("fab").classList.add("on"); $("fab").setAttribute("aria-pressed", "true"); $("fab").setAttribute("aria-label", "Stop recording");
+      $("pill").classList.add("on");
+      tick = setInterval(function () {
+        var secs = Math.floor((Date.now() - startedAt) / 1000);
+        $("timer").textContent = fmt(secs);
+        if (secs >= MAX_SECONDS) stop();
+      }, 250);
+    }).catch(function (err) {
+      $("mic").textContent = err && err.name === "NotAllowedError" ? "Blocked. Allow the microphone" : "Not available";
+    });
+  }
+  function stop() { if (recorder && recorder.state !== "inactive") recorder.stop(); }
+  function finish() {
+    clearInterval(tick);
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    var secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || "audio/webm" });
+    $("player").src = URL.createObjectURL(blob); $("player").hidden = false;
+    $("last").textContent = fmt(secs) + ", not sent";
+    $("send").disabled = !backendReady();
+    $("fab").classList.remove("on"); $("fab").setAttribute("aria-pressed", "false"); $("fab").setAttribute("aria-label", "Record feedback for the app");
+    $("pill").classList.remove("on"); $("timer").textContent = "0:00";
+    blob._secs = secs;
+  }
+  $("fab").addEventListener("click", function () { (recorder && recorder.state === "recording") ? stop() : start(); });
+
+  $("send").addEventListener("click", function () {
+    if (!blob || !backendReady()) return;
+    $("send").disabled = true; $("last").textContent = "Sending";
+    var reader = new FileReader();
+    reader.onloadend = function () {
+      var body = JSON.stringify({
+        action: "feedback", passphrase: $("pass").value, from: $("who").value || "unknown",
+        screen: "build-test", build: cfg.build || "", seconds: blob._secs, mime: blob.type,
+        audio: String(reader.result).split(",")[1]
+      });
+      // text/plain keeps this a simple request, which Apps Script web apps accept across origins
+      fetch(cfg.backendUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          $("last").textContent = j && j.ok ? "Sent, saved as " + j.id : "Refused: " + ((j && j.error) || "unknown");
+          $("send").disabled = !!(j && j.ok);
+        })
+        .catch(function () { $("last").textContent = "Could not send"; $("send").disabled = false; });
+    };
+    reader.readAsDataURL(blob);
+  });
+})();
+</script>
+</body>
+</html>

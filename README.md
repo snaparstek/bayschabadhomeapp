@@ -1,0 +1,54 @@
+# Bays Chabad Home
+
+The home app for the house, the family and Bays Chabad: tasks, Maria's hours, guests, events, menus, shopping and more.
+
+This repository is public. It holds code only. No passwords, keys, email addresses or household data belong here; those live in the Google Sheet and in the Apps Script settings.
+
+## What is here
+
+| Folder | What it is |
+| --- | --- |
+| `docs/` | The screens people open. Served by GitHub Pages. A push to `main` updates the live site. |
+| `backend/` | The Google Apps Script that sits on the Google Sheet. It is pasted into the Sheet's script editor. |
+
+## Current stage: build 1, the chain test
+
+Build 1 is not the app yet. It tests the one risky part first: recording a voice note in the browser and getting it into the Sheet, so that Claude can pick it up, change the code and redeploy.
+
+The test page shows four lines: the build number, whether the microphone works, whether the back end answers, and the last recording.
+
+## One-time setup
+
+### 1. Turn on the website (GitHub)
+
+1. In this repository on github.com, open **Settings**, then **Pages**.
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+3. Choose branch **main** and folder **/docs**, then **Save**.
+4. After a minute the site is live at `https://snaparstek.github.io/bayschabadhomeapp/`.
+
+### 2. Create the Sheet and its script (Google)
+
+1. Create a new Google Sheet named **Bays Chabad Home**.
+2. In the Sheet, open **Extensions**, then **Apps Script**.
+3. Replace the contents of `Code.gs` with the contents of `backend/Code.gs` from this repository, and save.
+4. Choose the function **setup** in the toolbar and press **Run**. Approve the permissions when asked. This creates every tab with its headers and a Drive folder called **Bays Chabad Home uploads**.
+5. Open **Project Settings**, then **Script properties**, and add a property named `PASSPHRASE` with a phrase of your choice.
+6. Press **Deploy**, then **New deployment**, type **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Deploy and copy the web app URL.
+7. Give that URL to Claude. It goes into `docs/config.js` as `backendUrl`.
+
+### 3. Try it
+
+1. Open the site on your phone.
+2. Type your name and the passphrase.
+3. Tap the round button, say something, tap again to stop, then tap **Send**.
+4. A new row should appear in the **Feedback** tab of the Sheet, and the audio file in the uploads folder.
+
+## What is not built yet
+
+- Speech to text. Recordings are saved, but nothing turns them into text yet, so Feedback rows arrive marked "new, not transcribed". The service still has to be chosen.
+- The scheduled Claude task that reads the Feedback tab and changes the code.
+- Sign-in. The passphrase is a stand-in for the test only.
+- Automatic updates of the back end. For now, a changed `backend/Code.gs` has to be pasted into the script editor again and redeployed.
+- Every real screen of the app.
+
+The full specification is kept in the Claude project "The Bays Chabad", in the document `bays-chabad-home-app-spec.md`.
