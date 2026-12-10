@@ -3,14 +3,15 @@
  *
  * One-time setup, run from the Apps Script editor:
  *   1. Run setup() once. It creates every tab with its headers and a Drive folder for uploads.
- *   2. Project Settings > Script properties: add PASSPHRASE with a phrase of your choice.
+ *   2. Project Settings > Script properties: add PASSPHRASE with a phrase of your choice,
+ *      and OPENAI_API_KEY with an OpenAI API key (used only to turn recordings into text).
  *   3. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
  *   4. Put the web app URL into docs/config.js (backendUrl) in the repository.
  *
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '1';
+var BUILD = '2';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -100,18 +101,67 @@ function saveFeedback_(body) {
   var file = folder.createFile(Utilities.newBlob(bytes, mime, id + '.' + ext));
   var from = String(body.from || 'unknown').slice(0, 60);
   var screen = String(body.screen || '').slice(0, 60);
-  var transcript = transcribe_(file);
+  var heard = transcribe_(file);
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  ss.getSheetByName('Voice notes').appendRow([id, from, 'feedback', file.getUrl(), transcript, '', transcript ? 'yes' : 'no']);
-  ss.getSheetByName('Feedback').appendRow([id, from, now, screen, id, '', transcript ? 'new' : 'new, not transcribed', '', '']);
-  return { ok: true, id: id };
+  ss.getSheetByName('Voice notes').appendRow([id, from, 'feedback', file.getUrl(), heard.text, '', heard.text ? 'yes' : 'no: ' + heard.error]);
+  ss.getSheetByName('Feedback').appendRow([id, from, now, screen, id, '', heard.text ? 'new' : 'new, not transcribed', '', '']);
+  return { ok: true, id: id, transcribed: !!heard.text };
 }
 
 /**
- * Speech to text. Not connected yet: the service is still to be chosen (spec, section 7).
- * Returns an empty string until then, and the Feedback row is marked "new, not transcribed".
+ * Speech to text through OpenAI. The audio file is sent to OpenAI and the text comes back.
+ * Needs the script property OPENAI_API_KEY. Optional property OPENAI_TRANSCRIBE_MODEL overrides the model.
+ * Returns { text, error }. Never throws, so a failed transcription still saves the recording.
  */
 function transcribe_(file) {
-  return '';
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('OPENAI_API_KEY');
+  if (!key) return { text: '', error: 'no OPENAI_API_KEY set' };
+  try {
+    var res = UrlFetchApp.fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'post',
+      headers: { Authorization: 'Bearer ' + key },
+      payload: { file: file.getBlob(), model: props.getProperty('OPENAI_TRANSCRIBE_MODEL') || 'gpt-transcribe' },
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    var body = res.getContentText();
+    if (code !== 200) {
+      var msg = '';
+      try { msg = JSON.parse(body).error.message; } catch (ignore) {}
+      return { text: '', error: 'OpenAI answered ' + code + (msg ? ': ' + String(msg).slice(0, 160) : '') };
+    }
+    return { text: String(JSON.parse(body).text || '').trim(), error: '' };
+  } catch (err) {
+    return { text: '', error: String(err && err.message || err).slice(0, 160) };
+  }
+}
+
+/**
+ * Transcribes every recording that has no text yet. Run it by hand from the editor after
+ * adding the key, or any time a recording arrived while transcription was failing.
+ */
+function transcribePending() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var notes = ss.getSheetByName('Voice notes');
+  var feedback = ss.getSheetByName('Feedback');
+  var rows = notes.getDataRange().getValues();
+  var fb = feedback.getDataRange().getValues();
+  var done = 0;
+  for (var r = 1; r < rows.length; r++) {
+    if (rows[r][4]) continue; // already has a transcript
+    var m = String(rows[r][3]).match(/\/d\/([^\/]+)/);
+    if (!m) continue;
+    var heard = transcribe_(DriveApp.getFileById(m[1]));
+    notes.getRange(r + 1, 5).setValue(heard.text);
+    notes.getRange(r + 1, 7).setValue(heard.text ? 'yes' : 'no: ' + heard.error);
+    if (heard.text) {
+      done++;
+      for (var f = 1; f < fb.length; f++) {
+        if (fb[f][0] === rows[r][0] && fb[f][6] === 'new, not transcribed') feedback.getRange(f + 1, 7).setValue('new');
+      }
+    }
+  }
+  return done;
 }

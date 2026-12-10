@@ -32,7 +32,7 @@ The test page shows four lines: the build number, whether the microphone works, 
 2. In the Sheet, open **Extensions**, then **Apps Script**.
 3. Replace the contents of `Code.gs` with the contents of `backend/Code.gs` from this repository, and save.
 4. Choose the function **setup** in the toolbar and press **Run**. Approve the permissions when asked. This creates every tab with its headers and a Drive folder called **Bays Chabad Home uploads**.
-5. Open **Project Settings**, then **Script properties**, and add a property named `PASSPHRASE` with a phrase of your choice.
+5. Open **Project Settings**, then **Script properties**, and add a property named `PASSPHRASE` with a phrase of your choice, and one named `OPENAI_API_KEY` with an OpenAI API key. The key is used only to turn recordings into text.
 6. Press **Deploy**, then **New deployment**, type **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Deploy and copy the web app URL.
 7. Give that URL to Claude. It goes into `docs/config.js` as `backendUrl`.
 
@@ -43,9 +43,18 @@ The test page shows four lines: the build number, whether the microphone works, 
 3. Tap the round button, say something, tap again to stop, then tap **Send**.
 4. A new row should appear in the **Feedback** tab of the Sheet, and the audio file in the uploads folder.
 
+## Updating the back end
+
+When `backend/Code.gs` changes in this repository:
+
+1. Paste the new contents over `Code.gs` in the script editor and save.
+2. If the change uses a new Google permission, run any function once from the editor and approve it.
+3. Press **Deploy**, then **Manage deployments**, the pencil icon, set **Version** to **New version**, and **Deploy**. This keeps the same web app URL. Do not create a new deployment.
+
+Recordings are sent to OpenAI to be turned into text. If a recording arrives while that is failing, run the function `transcribePending` from the editor to catch up.
+
 ## What is not built yet
 
-- Speech to text. Recordings are saved, but nothing turns them into text yet, so Feedback rows arrive marked "new, not transcribed". The service still has to be chosen.
 - The scheduled Claude task that reads the Feedback tab and changes the code.
 - Sign-in. The passphrase is a stand-in for the test only.
 - Automatic updates of the back end. For now, a changed `backend/Code.gs` has to be pasted into the script editor again and redeployed.
