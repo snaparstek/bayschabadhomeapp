@@ -11,7 +11,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '2';
+var BUILD = '3';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -132,7 +132,8 @@ function transcribe_(file) {
       try { msg = JSON.parse(body).error.message; } catch (ignore) {}
       return { text: '', error: 'OpenAI answered ' + code + (msg ? ': ' + String(msg).slice(0, 160) : '') };
     }
-    return { text: String(JSON.parse(body).text || '').trim(), error: '' };
+    var text = String(JSON.parse(body).text || '').trim();
+    return { text: text, error: text ? '' : 'no words heard in the recording' };
   } catch (err) {
     return { text: '', error: String(err && err.message || err).slice(0, 160) };
   }
