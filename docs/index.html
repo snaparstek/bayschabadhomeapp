@@ -88,9 +88,11 @@
   if (!backendReady()) {
     $("backend").textContent = "Not connected yet";
   } else {
-    fetch(cfg.backendUrl).then(function (r) { return r.json(); })
-      .then(function (j) { $("backend").textContent = j && j.ok ? "Connected" : "No answer"; })
-      .catch(function () { $("backend").textContent = "No answer"; });
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); $("backend").textContent = "No answer"; }, 20000);
+    fetch(cfg.backendUrl, ctl ? { signal: ctl.signal } : {}).then(function (r) { return r.json(); })
+      .then(function (j) { clearTimeout(timer); $("backend").textContent = j && j.ok ? "Connected" : "No answer"; })
+      .catch(function () { clearTimeout(timer); $("backend").textContent = "No answer"; });
   }
 
   function pickType() {
