@@ -73,48 +73,8 @@ function plain_(value, max) {
   return /^[=+\-@]/.test(text) ? "'" + text : text;
 }
 
-// Where Claude writes what it did with each voice note. Public file, no household data in it.
-var FEEDBACK_STATUS_URL = 'https://raw.githubusercontent.com/snaparstek/bayschabadhomeapp/main/feedback/status.json';
-var FEEDBACK_STATUSES = ['working on it', 'needs your OK', 'live', 'no change needed'];
-
-/**
- * Copies Claude's results into the Feedback tab: what it understood, the status, the summary and the version.
- * Claude cannot write to the Sheet, so it writes feedback/status.json in the repository and this reads it.
- * Runs when the app is opened and when a recording arrives, at most once every two minutes.
- * Can also be run by hand from the editor. Never throws.
- */
-function syncFeedbackStatus() {
-  try {
-    var cache = CacheService.getScriptCache();
-    if (cache.get('feedback-sync')) return 0;
-    cache.put('feedback-sync', '1', 120);
-    var res = UrlFetchApp.fetch(FEEDBACK_STATUS_URL, { muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) return 0;
-    var entries = JSON.parse(res.getContentText()).entries || [];
-    var byId = {};
-    entries.forEach(function (e) { if (e && e.id) byId[String(e.id)] = e; });
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Feedback');
-    var rows = sheet.getDataRange().getValues();
-    var changed = 0;
-    for (var r = 1; r < rows.length; r++) {
-      var e = byId[String(rows[r][0])];
-      if (!e || FEEDBACK_STATUSES.indexOf(String(e.status)) < 0) continue;
-      var want = [plain_(e.understood, 300), String(e.status), plain_(e.summary, 300), plain_(e.build, 60)];
-      var have = [rows[r][5], rows[r][6], rows[r][7], rows[r][8]].map(String);
-      var shown = want.map(function (v) { return v.replace(/^'/, ''); }); // the Sheet drops the leading mark
-      if (shown.join('\n') === have.join('\n')) continue;
-      sheet.getRange(r + 1, 6, 1, 4).setValues([want]);
-      changed++;
-    }
-    return changed;
-  } catch (err) {
-    return 0;
-  }
-}
-
-/** Connection check used by the front end. Returns no data. Also pulls in Claude's feedback results. */
+/** Connection check used by the front end. Returns no data. */
 function doGet() {
-  syncFeedbackStatus();
   return json_({ ok: true, build: BUILD });
 }
 
@@ -126,9 +86,7 @@ function doPost(e) {
     if (!expected || body.passphrase !== expected) return json_({ ok: false, error: 'wrong passphrase' });
     if (body.action !== 'feedback') return json_({ ok: false, error: 'unknown action' });
     lock.waitLock(20000);
-    var saved = saveFeedback_(body);
-    syncFeedbackStatus();
-    return json_(saved);
+    return json_(saveFeedback_(body));
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
   } finally {

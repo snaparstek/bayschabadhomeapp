@@ -10,7 +10,6 @@ This repository is public. It holds code only. No passwords, keys, email address
 | --- | --- |
 | `docs/` | The screens people open. Served by GitHub Pages. A push to `main` updates the live site. |
 | `backend/` | The Google Apps Script that sits on the Google Sheet. It is pasted into the Sheet's script editor. |
-| `feedback/` | `status.json`: what Claude did with each voice note. The back end copies it into the Sheet's Feedback tab. |
 
 ## Current stage: build 1, the chain test
 
