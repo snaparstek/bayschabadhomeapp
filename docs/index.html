@@ -24,9 +24,9 @@
   .btn.gold { background: var(--gold); color: var(--ink); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   audio { width: 100%; margin-top: 8px; }
-  .fab { position: fixed; right: 16px; bottom: 24px; width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--ink); background: var(--ink); color: #E6C65A; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(14,14,14,.25); }
+  .fab { position: fixed; right: max(16px, calc(50% - 199px)); bottom: 24px; width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--ink); background: var(--ink); color: #E6C65A; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(14,14,14,.25); }
   .fab.on { background: var(--gold); color: var(--ink); border-color: #FBF1CF; }
-  .pill { position: fixed; right: 88px; bottom: 34px; height: 40px; padding: 0 14px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 700; display: none; align-items: center; gap: 8px; }
+  .pill { position: fixed; right: max(88px, calc(50% - 127px)); bottom: 34px; height: 40px; padding: 0 14px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 700; display: none; align-items: center; gap: 8px; }
   .pill.on { display: flex; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: #E6C65A; }
 </style>
@@ -50,6 +50,7 @@
     <h2>Recording</h2>
     <audio id="player" controls hidden></audio>
     <div style="display:flex; gap:8px; margin-top:10px">
+      <button class="btn" id="rec" style="flex:1">Record</button>
       <button class="btn gold" id="send" disabled style="flex:1">Send</button>
     </div>
   </section>
@@ -113,6 +114,7 @@
       startedAt = Date.now();
       $("mic").textContent = "Working";
       $("fab").classList.add("on"); $("fab").setAttribute("aria-pressed", "true"); $("fab").setAttribute("aria-label", "Stop recording");
+      $("rec").textContent = "Stop";
       $("pill").classList.add("on");
       tick = setInterval(function () {
         var secs = Math.floor((Date.now() - startedAt) / 1000);
@@ -133,10 +135,13 @@
     $("last").textContent = fmt(secs) + ", not sent";
     $("send").disabled = !backendReady();
     $("fab").classList.remove("on"); $("fab").setAttribute("aria-pressed", "false"); $("fab").setAttribute("aria-label", "Record feedback for the app");
+    $("rec").textContent = "Record";
     $("pill").classList.remove("on"); $("timer").textContent = "0:00";
     blob._secs = secs;
   }
-  $("fab").addEventListener("click", function () { (recorder && recorder.state === "recording") ? stop() : start(); });
+  function toggle() { (recorder && recorder.state === "recording") ? stop() : start(); }
+  $("fab").addEventListener("click", toggle);
+  $("rec").addEventListener("click", toggle);
 
   $("send").addEventListener("click", function () {
     if (!blob || !backendReady()) return;
