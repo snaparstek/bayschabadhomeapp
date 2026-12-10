@@ -11,7 +11,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '3';
+var BUILD = '4';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -139,6 +139,7 @@ function transcribe_(file) {
       return { text: '', error: 'OpenAI answered ' + code + (msg ? ': ' + String(msg).slice(0, 160) : '') };
     }
     var text = String(JSON.parse(body).text || '').trim();
+    if (text) { try { file.setDescription('transcribed ' + Date.now()); } catch (ignore) {} }
     return { text: text, error: text ? '' : 'no words heard in the recording' };
   } catch (err) {
     return { text: '', error: String(err && err.message || err).slice(0, 160) };
@@ -172,3 +173,55 @@ function transcribePending() {
   }
   return done;
 }
+
+// How long the audio of a recording is kept once it has been turned into text.
+var KEEP_AUDIO_HOURS = 24;
+
+/**
+ * Removes the audio of recordings that were turned into text more than KEEP_AUDIO_HOURS ago.
+ * The text stays in the Sheet. Recordings that have no text yet are never touched.
+ * The audio goes to the Drive trash of the account that owns the Sheet, where Google removes it for good after 30 days.
+ * Runs every hour once turnOnRecordingCleanup() has been run. Safe to run by hand.
+ */
+function deleteOldRecordings() {
+  var notes = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Voice notes');
+  var rows = notes.getDataRange().getValues();
+  var cutoff = Date.now() - KEEP_AUDIO_HOURS * 60 * 60 * 1000;
+  var removed = 0;
+  for (var r = 1; r < rows.length; r++) {
+    if (!String(rows[r][4]).trim()) continue; // no text yet: keep the audio
+    var m = String(rows[r][3]).match(/\/d\/([^\/]+)/);
+    if (!m) continue; // no audio link, or already removed
+    try {
+      var file = DriveApp.getFileById(m[1]);
+      var since = transcribedAt_(file);
+      if (since > cutoff) continue;
+      file.setTrashed(true);
+      notes.getRange(r + 1, 4).setValue('audio removed ' + Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd'));
+      removed++;
+    } catch (err) {
+      // File missing or not reachable: leave the row as it is.
+    }
+  }
+  return removed;
+}
+
+/** When a recording was turned into text. Falls back to when it was recorded. */
+function transcribedAt_(file) {
+  var m = String(file.getDescription() || '').match(/^transcribed (\d+)$/);
+  return m ? Number(m[1]) : file.getDateCreated().getTime();
+}
+
+/** Run once from the editor to start the hourly cleanup. Running it again does not add a second one. */
+function turnOnRecordingCleanup() {
+  turnOffRecordingCleanup();
+  ScriptApp.newTrigger('deleteOldRecordings').timeBased().everyHours(1).create();
+}
+
+/** Run from the editor to stop the hourly cleanup. Nothing already removed comes back. */
+function turnOffRecordingCleanup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'deleteOldRecordings') ScriptApp.deleteTrigger(t);
+  });
+}
+

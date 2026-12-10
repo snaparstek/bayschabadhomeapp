@@ -51,6 +51,10 @@ When `backend/Code.gs` changes in this repository:
 2. If the change uses a new Google permission, run any function once from the editor and approve it.
 3. Press **Deploy**, then **Manage deployments**, the pencil icon, set **Version** to **New version**, and **Deploy**. This keeps the same web app URL. Do not create a new deployment.
 
+### Removing old audio
+
+Once a recording has been turned into text, its audio can be removed automatically 24 hours later. The text stays in the Sheet. To start this, run the function `turnOnRecordingCleanup` once from the editor and approve the permission it asks for. To stop it, run `turnOffRecordingCleanup`. Removed audio goes to the Drive trash, where Google deletes it for good after 30 days. Recordings that have no text yet are never removed.
+
 Recordings are sent to OpenAI to be turned into text. If a recording arrives while that is failing, run the function `transcribePending` from the editor to catch up.
 
 ## What is not built yet
