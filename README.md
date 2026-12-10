@@ -10,6 +10,7 @@ This repository is public. It holds code only. No passwords, keys, email address
 | --- | --- |
 | `docs/` | The screens people open. Served by GitHub Pages. A push to `main` updates the live site. |
 | `backend/` | The Google Apps Script that sits on the Google Sheet. It is pasted into the Sheet's script editor. |
+| `feedback/` | `status.json`: what Claude did with each voice note. The back end copies it into the Sheet's Feedback tab. |
 
 ## Current stage: build 1, the chain test
 
@@ -55,7 +56,6 @@ Recordings are sent to OpenAI to be turned into text. If a recording arrives whi
 
 ## What is not built yet
 
-- The scheduled Claude task that reads the Feedback tab and changes the code.
 - Sign-in. The passphrase is a stand-in for the test only.
 - Automatic updates of the back end. For now, a changed `backend/Code.gs` has to be pasted into the script editor again and redeployed.
 - Every real screen of the app.
