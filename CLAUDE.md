@@ -9,7 +9,7 @@ Bays Chabad Home is a household app for one family. The owner is not a programme
 - **Bump the build** in `docs/config.js` (the `build` string) on every change to `docs/`, so the owner can see that a new version is live.
 - **The back end does not deploy from here.** `backend/Code.gs` must be pasted into the Sheet's Apps Script editor and redeployed by the owner. If a change needs the back end, say so plainly and give the steps.
 - Read the spec before building a feature: Claude project "The Bays Chabad", document `claude/bays-chabad-home-app-spec.md`. It lists every decision, role, tab and field. The mockups are at https://claude.ai/artifact/18MtvF12JxseoYY3XHif2D
-- The look is very light baby blue (`#EEF6FC`), gold (`#D9B43B`) and black (`#0E0E0E`), clean, with **no instructions or explanatory text on screen**.
+- The look is **Black tie** (chosen by the owner on December 11, 2026, for now): a white base; a black header band (`#0E0E0E`) with gold lettering (`#E6C65A`) and serif headings (Playfair Display); white cards with a fine gold outline (`#DCCB8F`); gold `#D9B43B` for the one main action on a screen; baby blue (`#EEF6FC`) only as a light tint; body text in Inter. Clean, with **no instructions or explanatory text on screen**. The mockups show every screen in this look. The children's board keeps its own playful look.
 - Maria is a member, not an admin. Access limits must be enforced by the back end, not only hidden in the screens.
 
 ## The feedback loop
