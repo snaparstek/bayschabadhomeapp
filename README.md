@@ -51,6 +51,17 @@ When `backend/Code.gs` changes in this repository:
 2. If the change uses a new Google permission, run any function once from the editor and approve it.
 3. Press **Deploy**, then **Manage deployments**, the pencil icon, set **Version** to **New version**, and **Deploy**. This keeps the same web app URL. Do not create a new deployment.
 
+### Starting Claude right away
+
+Claude checks the Feedback tab every night just before 11 pm. To have it start as soon as a recording is sent, connect the back end to Claude's scheduled task once:
+
+1. In Claude, open **Scheduled tasks**, open **Bays Chabad Home: voice feedback (Sheets)** and edit it. Under the trigger, choose **Add another trigger**, then **API**, then **Generate token**. Copy the token. It is shown only once.
+2. In the Sheet's script editor, open **Project Settings**, then **Script properties**, and add two properties: `CLAUDE_TASK_TOKEN` with the token, and `CLAUDE_TASK_ID` with the task's id (it starts with `trig_`; Claude can tell you what it is).
+3. Update the back end as described above.
+4. Run the function `testStartClaude` once from the editor. The log says whether Claude was started.
+
+The token is a secret. It belongs only in the script properties, never in this repository or in a chat. Only the id of the recording is sent to Claude; Claude reads the words from the Sheet as before. If the two properties are missing, or Claude cannot be reached, the recording is still saved and waits for the nightly check.
+
 ### Removing old audio
 
 Once a recording has been turned into text, its audio can be removed automatically 24 hours later. The text stays in the Sheet. To start this, run the function `turnOnRecordingCleanup` once from the editor and approve the permission it asks for. To stop it, run `turnOffRecordingCleanup`. Removed audio goes to the Drive trash, where Google deletes it for good after 30 days. Recordings that have no text yet are never removed.

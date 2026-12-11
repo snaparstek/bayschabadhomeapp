@@ -7,11 +7,13 @@
  *      and OPENAI_API_KEY with an OpenAI API key (used only to turn recordings into text).
  *   3. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
  *   4. Put the web app URL into docs/config.js (backendUrl) in the repository.
+ *   5. Optional, so Claude starts on a recording right away instead of waiting for its nightly check:
+ *      add the script properties CLAUDE_TASK_ID and CLAUDE_TASK_TOKEN (see the README).
  *
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '4';
+var BUILD = '5';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -112,7 +114,49 @@ function saveFeedback_(body) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.getSheetByName('Voice notes').appendRow([id, plain_(from, 60), 'feedback', file.getUrl(), plain_(heard.text, 5000), '', heard.text ? 'yes' : 'no: ' + heard.error]);
   ss.getSheetByName('Feedback').appendRow([id, plain_(from, 60), now, plain_(screen, 60), id, '', heard.text ? 'new' : 'new, not transcribed', '', '']);
-  return { ok: true, id: id, transcribed: !!heard.text };
+  var started = heard.text ? startClaude_(id) : false;
+  return { ok: true, id: id, transcribed: !!heard.text, started: started };
+}
+
+/**
+ * Asks Claude to handle one feedback row now, by starting its scheduled task.
+ * Needs the script properties CLAUDE_TASK_ID and CLAUDE_TASK_TOKEN. Without them nothing happens
+ * and the row waits for Claude's nightly check. Only the feedback id is sent, never the words or any data.
+ * Returns true when Claude was started. Never throws, so a recording is saved either way.
+ */
+function startClaude_(id) {
+  var props = PropertiesService.getScriptProperties();
+  var task = props.getProperty('CLAUDE_TASK_ID');
+  var token = props.getProperty('CLAUDE_TASK_TOKEN');
+  if (!task || !token) return false;
+  try {
+    SpreadsheetApp.flush(); // the row must be in the Sheet before Claude looks for it
+    var res = UrlFetchApp.fetch('https://api.anthropic.com/v1/claude_code/routines/' + encodeURIComponent(task) + '/fire', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + token, 'anthropic-version': '2023-06-01' },
+      payload: JSON.stringify({ text: 'Started by the app for feedback id ' + id }),
+      muteHttpExceptions: true
+    });
+    return res.getResponseCode() === 200;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * Run by hand from the editor to check the connection to Claude. It starts Claude's task once
+ * (Claude finds nothing new and stops) and shows in the log whether Claude answered.
+ */
+function testStartClaude() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('CLAUDE_TASK_ID') || !props.getProperty('CLAUDE_TASK_TOKEN')) {
+    Logger.log('Not set up: add the script properties CLAUDE_TASK_ID and CLAUDE_TASK_TOKEN.');
+    return false;
+  }
+  var ok = startClaude_('connection-test');
+  Logger.log(ok ? 'Claude was started.' : 'Claude did not start. Check the two script properties.');
+  return ok;
 }
 
 /**
@@ -167,7 +211,10 @@ function transcribePending() {
     if (heard.text) {
       done++;
       for (var f = 1; f < fb.length; f++) {
-        if (fb[f][0] === rows[r][0] && fb[f][6] === 'new, not transcribed') feedback.getRange(f + 1, 7).setValue('new');
+        if (fb[f][0] === rows[r][0] && fb[f][6] === 'new, not transcribed') {
+          feedback.getRange(f + 1, 7).setValue('new');
+          startClaude_(rows[r][0]);
+        }
       }
     }
   }

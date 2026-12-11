@@ -16,6 +16,8 @@ Bays Chabad Home is a household app for one family. The owner is not a programme
 
 Admins record voice notes about the app from a round button on every screen. Each note becomes a row in the Sheet's **Feedback** tab (status `new`). The words that were said are in the **Voice notes** tab, in the `transcript` column of the row with the same id.
 
+The loop runs as a Claude scheduled task, started two ways: the back end starts it as soon as a recording has been turned into text, naming that one feedback id, and it also runs every night just before 11 pm New York time to pick up anything still at `new`. The token that lets the back end start the task is a script property (`CLAUDE_TASK_TOKEN`) and never goes in this repository.
+
 Claude reads and writes the Sheet through the Google Sheets connector. In this loop it writes only columns F to I of the Feedback tab (`what Claude understood`, `status`, `summary of the change`, `version it went live in`), and only on the row it is handling. It never changes any other cell or tab while processing feedback.
 
 When asked to process feedback:
