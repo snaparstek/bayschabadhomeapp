@@ -1,0 +1,91 @@
+// Stand-ins for the Google services the back end uses, so backend/Code.gs can run on a computer for tests.
+// Nothing here talks to Google, OpenAI or Claude.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+
+function sheet(name) {
+  const rows = [];
+  return {
+    name, rows,
+    getLastRow: () => rows.length,
+    setFrozenRows() {},
+    appendRow(r) { rows.push(r.slice()); },
+    getDataRange: () => ({ getValues: () => (rows.length ? rows.map((r) => r.slice()) : [[]]) }),
+    getRange(r, c, nr, nc) {
+      const range = {
+        setValue(v) { while (rows.length < r) rows.push([]); rows[r - 1][c - 1] = v; return range; },
+        setValues(vs) { vs.forEach((vr, i) => { while (rows.length < r + i) rows.push([]); vr.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = v; }); }); return range; },
+        setFontWeight() { return range; },
+        getValue: () => (rows[r - 1] || [])[c - 1]
+      };
+      return range;
+    }
+  };
+}
+
+function load(options = {}) {
+  const props = Object.assign({}, options.props);
+  const sheets = {};
+  const files = [];
+  const fetched = [];
+  const propsApi = {
+    getProperty: (k) => (k in props ? props[k] : null),
+    setProperty(k, v) { props[k] = String(v); },
+    deleteProperty(k) { delete props[k]; },
+    getProperties: () => Object.assign({}, props),
+    getKeys: () => Object.keys(props)
+  };
+  const ss = {
+    getSheetByName: (n) => sheets[n] || null,
+    insertSheet(n) { sheets[n] = sheet(n); return sheets[n]; }
+  };
+  const ctx = {
+    console,
+    PropertiesService: { getScriptProperties: () => propsApi },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (text) => ({ text, setMimeType() { return this; } }) },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      computeHmacSha256Signature: (value, key) => Array.from(crypto.createHmac('sha256', key).update(value).digest()).map((b) => (b > 127 ? b - 256 : b)),
+      formatDate: (d) => d.toISOString().replace(/[-:T]/g, '').slice(2, 14),
+      base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
+      newBlob: (bytes, mime, name) => ({ bytes, mime, name })
+    },
+    DriveApp: {
+      createFolder: () => ({ getId: () => 'folder' }),
+      getFolderById: () => ({
+        createFile(blob) {
+          const f = { blob, description: '', getUrl: () => 'https://drive.example/file/d/' + files.length + '/view', getBlob: () => blob, setDescription(d) { f.description = d; }, getDescription: () => f.description, getDateCreated: () => new Date(), setTrashed() {} };
+          files.push(f); return f;
+        }
+      }),
+      getFileById: (id) => files[Number(id)]
+    },
+    UrlFetchApp: {
+      fetch(url, o) {
+        fetched.push({ url, payload: o && o.payload });
+        if (url.indexOf('openai') > -1) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ text: options.heard === undefined ? 'test words' : options.heard }) };
+        return { getResponseCode: () => 200, getContentText: () => '{}' };
+      }
+    },
+    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyHours() { return this; }, create() {} }), deleteTrigger() {} },
+    Logger: { log() {} }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8'), ctx);
+  ctx.setup();
+  let offset = 0;
+  ctx.now_ = () => Date.now() + offset;
+  return {
+    ctx, props, sheets, files, fetched,
+    later(ms) { offset += ms; },
+    get: () => JSON.parse(ctx.doGet().text),
+    post: (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text),
+    raw: (text) => JSON.parse(ctx.doPost({ postData: { contents: text } }).text)
+  };
+}
+
+module.exports = { load };

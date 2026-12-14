@@ -1,0 +1,237 @@
+// Checks of sign-in and roles in backend/Code.gs. Run: node tests/backend.test.js
+const assert = require('assert');
+const { load } = require('./mock-google');
+
+const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
+function firstAdmin(app, pin = '4821') {
+  const r = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'First Admin', pin, language: 'en' });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  return r;
+}
+const fresh = () => load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } });
+
+test('a new house needs setup, and says nothing else', () => {
+  const app = fresh();
+  assert.deepStrictEqual(app.get(), { ok: true, build: '6', needsSetup: true });
+});
+
+test('the first admin needs the passphrase', () => {
+  const app = fresh();
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'nope', name: 'X', pin: '1234' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'bootstrap', name: 'X', pin: '1234' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'open sesame', name: '  ', pin: '1234' }).error, 'bad_name');
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'X', pin: '12345' }).error, 'bad_pin');
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'X', pin: 1234 }).error, 'bad_pin');
+  assert.strictEqual(app.sheets.Members.rows.length, 1, 'nothing was added');
+  const r = firstAdmin(app);
+  assert.strictEqual(r.me.role, 'admin');
+  assert.match(r.key, /^[0-9a-f]{64}$/); assert.match(r.session, /^[0-9a-f]{64}$/);
+  assert.strictEqual(app.get().needsSetup, false);
+});
+
+test('setup cannot be repeated once an admin exists', () => {
+  const app = fresh(); firstAdmin(app);
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Second', pin: '1111' }).error, 'already_set_up');
+});
+
+test('with no passphrase set, setup is closed', () => {
+  const app = load({ props: {} });
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: '', name: 'X', pin: '1234' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'bootstrap', name: 'X', pin: '1234' }).error, 'wrong_passphrase');
+});
+
+test('wrong passphrases bring a pause', () => {
+  const app = fresh();
+  for (let i = 0; i < 4; i++) assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'guess' + i, name: 'X', pin: '1234' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'guess', name: 'X', pin: '1234' }).error, 'paused');
+  assert.strictEqual(app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'X', pin: '1234' }).error, 'paused', 'even the right one waits');
+  app.later(16 * MIN);
+  firstAdmin(app);
+});
+
+test('nothing used to sign in is kept in readable form', () => {
+  const app = fresh(); const r = firstAdmin(app, '4821');
+  const stored = JSON.stringify(app.props) + JSON.stringify(app.sheets.Members.rows);
+  assert.ok(!stored.includes(r.key), 'link key'); assert.ok(!stored.includes(r.session), 'session');
+  const record = JSON.parse(app.props['A_' + r.me.id]);
+  assert.match(record.p, /^[0-9a-f]{64}$/, 'the PIN is kept scrambled'); assert.strictEqual(record.s.length, 16);
+  assert.ok(Object.values(app.props).every((v) => v !== '4821' && !v.includes('"4821"')), 'PIN');
+  assert.ok(!JSON.stringify(app.sheets.Members.rows).match(/[0-9a-f]{40}/), 'no scrambled values in the Sheet either');
+});
+
+test('a signed-in person is recognised; no session, a made-up one or junk is not', () => {
+  const app = fresh(); const r = firstAdmin(app);
+  assert.strictEqual(app.post({ action: 'me', session: r.session }).me.name, 'First Admin');
+  assert.strictEqual(app.post({ action: 'me' }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'me', session: 'a'.repeat(64) }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'me', session: { $ne: 1 } }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'people' }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'toString', session: r.session }).error, 'unknown_action');
+  assert.strictEqual(app.post({ action: 'constructor' }).error, 'unknown_action');
+  assert.strictEqual(app.raw('not json').error, 'server');
+});
+
+function withMember(app, admin, role = 'member') {
+  const added = app.post({ action: 'addPerson', session: admin.session, name: 'Helper', role, language: 'es' });
+  assert.strictEqual(added.ok, true, JSON.stringify(added));
+  return added;
+}
+
+test('a new person opens their link, chooses a PIN once, and signs in with it', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  assert.deepStrictEqual(app.post({ action: 'who', key: added.key }), { ok: true, name: 'Helper', language: 'es', hasPin: false });
+  assert.strictEqual(app.post({ action: 'signin', key: added.key, pin: '1234' }).error, 'no_pin');
+  assert.strictEqual(app.post({ action: 'setpin', key: added.key, pin: '12' }).error, 'bad_pin');
+  const set = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  assert.strictEqual(set.me.role, 'member');
+  assert.strictEqual(app.post({ action: 'setpin', key: added.key, pin: '0000' }).error, 'has_pin', 'the PIN cannot be replaced through the link');
+  assert.strictEqual(app.post({ action: 'who', key: added.key }).hasPin, true);
+  assert.strictEqual(app.post({ action: 'signin', key: added.key, pin: '7359' }).ok, true);
+  assert.strictEqual(app.post({ action: 'who', key: 'f'.repeat(64) }).error, 'bad_key');
+  assert.strictEqual(app.post({ action: 'who', key: 'short' }).error, 'bad_key');
+});
+
+test('a member reaches only their own things: every admin action is refused', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  for (const action of ['people', 'addPerson', 'newLink', 'setActive', 'feedback']) {
+    const r = app.post({ action, session: member.session, id: admin.me.id, name: 'Sneak', role: 'admin', active: false, audio: 'AAAA' });
+    assert.strictEqual(r.error, 'forbidden', action);
+  }
+  assert.strictEqual(app.sheets.Members.rows.length, 3, 'nobody was added');
+  assert.strictEqual(app.sheets.Feedback.rows.length, 1, 'no feedback was saved');
+  assert.strictEqual(app.post({ action: 'me', session: admin.session }).ok, true, 'the admin is untouched');
+  // a member cannot make themselves an admin by saying so
+  assert.strictEqual(app.post({ action: 'me', session: member.session, role: 'admin' }).me.role, 'member');
+  assert.strictEqual(app.post({ action: 'language', session: member.session, language: 'en', role: 'admin' }).me.role, 'member');
+});
+
+test('five wrong PINs bring a 15 minute pause, then the right PIN works again', () => {
+  const app = fresh(); const admin = firstAdmin(app, '4821');
+  for (let i = 0; i < 4; i++) assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '000' + i }).error, 'wrong_pin');
+  const fifth = app.post({ action: 'signin', key: admin.key, pin: '9999' });
+  assert.strictEqual(fifth.error, 'paused'); assert.strictEqual(fifth.minutes, 15);
+  assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).error, 'paused', 'the right PIN waits too');
+  app.later(14 * MIN);
+  assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).error, 'paused');
+  app.later(2 * MIN);
+  assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).ok, true);
+});
+
+test('each pause is twice as long as the last, up to a day', () => {
+  const app = fresh(); const admin = firstAdmin(app, '4821');
+  const expected = [15, 30, 60, 120, 240, 480, 960, 1440, 1440];
+  for (const minutes of expected) {
+    let last;
+    for (let i = 0; i < 5; i++) last = app.post({ action: 'signin', key: admin.key, pin: '0000' });
+    assert.strictEqual(last.error, 'paused'); assert.strictEqual(last.minutes, minutes);
+    app.later((minutes + 1) * MIN);
+  }
+  assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).ok, true);
+  let last;
+  for (let i = 0; i < 5; i++) last = app.post({ action: 'signin', key: admin.key, pin: '0000' });
+  assert.strictEqual(last.minutes, 15, 'back to the short pause after a right PIN');
+});
+
+test('a right PIN clears the count of wrong ones', () => {
+  const app = fresh(); const admin = firstAdmin(app, '4821');
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 4; i++) assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '0000' }).error, 'wrong_pin');
+    assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).ok, true);
+  }
+});
+
+test('a phone stays signed in for 30 days, then the PIN is asked again', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  app.later(29 * DAY);
+  assert.strictEqual(app.post({ action: 'me', session: admin.session }).ok, true);
+  app.later(2 * DAY);
+  assert.strictEqual(app.post({ action: 'me', session: admin.session }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'signin', key: admin.key, pin: '4821' }).ok, true);
+});
+
+test('signing out ends that session only', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  const second = app.post({ action: 'signin', key: admin.key, pin: '4821' });
+  assert.strictEqual(app.post({ action: 'signout', session: admin.session }).ok, true);
+  assert.strictEqual(app.post({ action: 'me', session: admin.session }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'me', session: second.session }).ok, true);
+});
+
+test('a new link stops the old link, the old PIN and every signed-in phone', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  const again = app.post({ action: 'newLink', session: admin.session, id: added.id });
+  assert.notStrictEqual(again.key, added.key);
+  assert.strictEqual(app.post({ action: 'who', key: added.key }).error, 'bad_key');
+  assert.strictEqual(app.post({ action: 'me', session: member.session }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'who', key: again.key }).hasPin, false);
+  assert.strictEqual(app.post({ action: 'me', session: admin.session }).ok, true, 'other people stay signed in');
+  assert.strictEqual(app.post({ action: 'newLink', session: admin.session, id: 'nobody' }).error, 'no_such_person');
+});
+
+test('switching a person off signs them out and closes their link; on again reopens it', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  assert.strictEqual(app.post({ action: 'setActive', session: admin.session, id: added.id, active: false }).ok, true);
+  assert.strictEqual(app.post({ action: 'me', session: member.session }).error, 'signed_out');
+  assert.strictEqual(app.post({ action: 'signin', key: added.key, pin: '7359' }).error, 'bad_key');
+  assert.strictEqual(app.post({ action: 'newLink', session: admin.session, id: added.id }).error, 'not_active');
+  assert.strictEqual(app.post({ action: 'setActive', session: admin.session, id: added.id, active: true }).ok, true);
+  assert.strictEqual(app.post({ action: 'signin', key: added.key, pin: '7359' }).ok, true);
+});
+
+test('the last admin cannot be switched off, and nobody switches themselves off', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  assert.strictEqual(app.post({ action: 'setActive', session: admin.session, id: admin.me.id, active: false }).error, 'yourself');
+  const other = withMember(app, admin, 'admin');
+  const second = app.post({ action: 'setpin', key: other.key, pin: '2468' });
+  assert.strictEqual(app.post({ action: 'setActive', session: second.session, id: admin.me.id, active: false }).ok, true);
+  assert.strictEqual(app.post({ action: 'setActive', session: second.session, id: other.id, active: false }).error, 'yourself');
+  assert.strictEqual(app.get().needsSetup, false);
+});
+
+test('the people list shows who has opened their link, and never anything to sign in with', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const list = app.post({ action: 'people', session: admin.session });
+  assert.deepStrictEqual(list.people.map((p) => [p.name, p.role, p.language, p.active, p.hasLink, p.hasPin]),
+    [['First Admin', 'admin', 'en', true, true, true], ['Helper', 'member', 'es', true, true, false]]);
+  assert.ok(!JSON.stringify(list).includes(added.key) && !JSON.stringify(list).match(/[0-9a-f]{40}/));
+});
+
+test('each person changes only their own language', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  assert.strictEqual(app.post({ action: 'language', session: member.session, language: 'en', id: admin.me.id }).me.language, 'en');
+  assert.strictEqual(app.post({ action: 'language', session: member.session, language: 'fr' }).error, 'bad_language');
+  const list = app.post({ action: 'people', session: admin.session }).people;
+  assert.deepStrictEqual(list.map((p) => p.language), ['en', 'en']);
+});
+
+test('a name typed like a formula is stored as plain words', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  app.post({ action: 'addPerson', session: admin.session, name: '=HYPERLINK("x")', role: 'member' });
+  assert.strictEqual(String(app.sheets.Members.rows[2][1])[0], "'");
+});
+
+test('feedback is saved under the signed-in admin\'s name, whatever the phone claims', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  const r = app.post({ action: 'feedback', session: admin.session, from: 'Someone Else', screen: 'day', mime: 'audio/webm', audio: Buffer.from('sound').toString('base64') });
+  assert.strictEqual(r.ok, true); assert.strictEqual(r.transcribed, true);
+  assert.strictEqual(app.sheets.Feedback.rows[1][1], 'First Admin');
+  assert.strictEqual(app.sheets.Feedback.rows[1][6], 'new');
+  assert.strictEqual(app.post({ action: 'feedback', passphrase: 'open sesame', audio: 'AAAA' }).error, 'signed_out', 'the old passphrase no longer sends feedback');
+});
+
+test('a person typed into the Sheet by hand cannot sign in until an admin gives them a link', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  app.sheets.Members.appendRow(['M-hand', 'Typed In', '', 'admin', 'en', '', '', '', '', '', 'yes']);
+  const list = app.post({ action: 'people', session: admin.session }).people;
+  assert.strictEqual(list[1].hasLink, false);
+  const link = app.post({ action: 'newLink', session: admin.session, id: 'M-hand' });
+  assert.strictEqual(app.post({ action: 'who', key: link.key }).name, 'Typed In');
+});
+
+console.log('\n' + passed + ' checks passed');

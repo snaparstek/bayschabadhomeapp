@@ -11,11 +11,24 @@ This repository is public. It holds code only. No passwords, keys, email address
 | `docs/` | The screens people open. Served by GitHub Pages. A push to `main` updates the live site. |
 | `backend/` | The Google Apps Script that sits on the Google Sheet. It is pasted into the Sheet's script editor. |
 
-## Current stage: build 1, the chain test
+## Current stage: phase 1, the door and the frame
 
-Build 1 is not the app yet. It tests the one risky part first: recording a voice note in the browser and getting it into the Sheet, so that Claude can pick it up, change the code and redeploy.
+Front end build 7 with back end build 6:
 
-The test page shows four lines: the build number, whether the microphone works, whether the back end answers, and the last recording.
+- **Sign-in.** Each person has a private link and a 4-digit PIN they choose the first time they open it. A phone stays signed in for 30 days. Five wrong PINs bring a pause of 15 minutes, and each further pause is twice as long.
+- **Roles.** Admins and members. The back end checks the signed-in person's role on every request before it reads or changes anything, so a member cannot reach an admin's actions even by asking the back end directly.
+- **People.** Admins add people in the app, send each one their link, make a new link (which shuts the old link, the old PIN and every signed-in phone), and switch a person off.
+- **Languages.** English and Spanish, chosen per person and switchable in the app.
+- **The frame** in the house look, with the round feedback button for admins on every screen.
+
+The first admin is created in the app itself: with no admin yet, the site asks for a name, the `PASSPHRASE` script property and a PIN. After that the passphrase opens nothing.
+
+Link keys, PINs and sessions are kept only as scrambled values in the Apps Script script properties. They are not in the Sheet and not in this repository.
+
+### Checks
+
+- `node tests/backend.test.js` runs the back end's sign-in and role checks against stand-ins for Google's services.
+- `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup
 
@@ -39,8 +52,8 @@ The test page shows four lines: the build number, whether the microphone works, 
 ### 3. Try it
 
 1. Open the site on your phone.
-2. Type your name and the passphrase.
-3. Tap the round button, say something, tap again to stop, then tap **Send**.
+2. The first time, type your name, the passphrase and a PIN of your choice. You are the first admin.
+3. Tap the round button, say something, and tap again to stop. It is sent on its own.
 4. A new row should appear in the **Feedback** tab of the Sheet, and the audio file in the uploads folder.
 
 ## Updating the back end
@@ -70,8 +83,7 @@ Recordings are sent to OpenAI to be turned into text. If a recording arrives whi
 
 ## What is not built yet
 
-- Sign-in. The passphrase is a stand-in for the test only.
 - Automatic updates of the back end. For now, a changed `backend/Code.gs` has to be pasted into the script editor again and redeployed.
-- Every real screen of the app.
+- Every real screen of the app beyond the frame: tasks, hours, menus, shopping, guests and the rest.
 
 The full specification is kept in the Claude project "The Bays Chabad", in the document `bays-chabad-home-app-spec.md`.

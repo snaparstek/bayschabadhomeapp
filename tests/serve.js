@@ -1,0 +1,45 @@
+// A stand-in house for trying the screens on a computer: the real screens from docs/, talking to
+// backend/Code.gs running on stand-ins for Google's services. Run: node tests/serve.js   then open http://localhost:8790/
+// The passphrase in this stand-in house is "open sesame". Nothing here touches the real Sheet.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { load } = require('./mock-google');
+
+const DOCS = path.join(__dirname, '..', 'docs');
+const FONTS = process.env.BCH_FONTS || '';   // optional folder of @fontsource packages, for computers with no internet
+const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } });
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
+
+http.createServer((req, res) => {   // the back end
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, members: app.sheets.Members.rows }));
+  if (req.method === 'GET') return res.end(JSON.stringify(app.get()));
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => res.end(JSON.stringify(app.raw(body))));
+}).listen(8791);
+
+http.createServer((req, res) => {   // the screens
+  let file = req.url.split('?')[0];
+  if (file === '/') file = '/index.html';
+  if (file.startsWith('/fontfiles/') && FONTS) {
+    const f = path.join(FONTS, path.normalize(file.slice(11)).replace(/^(\.\.[\/\\])+/, ''));
+    return fs.existsSync(f) ? (res.setHeader('Content-Type', 'font/woff2'), res.end(fs.readFileSync(f))) : (res.statusCode = 404, res.end());
+  }
+  if (file === '/fonts.css') {
+    const face = (fam, pkg, ws) => ws.map((w) => `@font-face{font-family:'${fam}';font-weight:${w};src:url('/fontfiles/${pkg}/files/${pkg}-latin-${w}-normal.woff2') format('woff2')}`).join('\n');
+    res.setHeader('Content-Type', 'text/css');
+    return res.end(face('Lora', 'lora', [500, 600, 700]) + '\n' + face('Nunito', 'nunito', [400, 600, 700, 800]));
+  }
+  const full = path.join(DOCS, path.normalize(file).replace(/^(\.\.[\/\\])+/, ''));
+  if (!full.startsWith(DOCS) || !fs.existsSync(full)) { res.statusCode = 404; return res.end('not found'); }
+  let text = fs.readFileSync(full, 'utf8');
+  if (file === '/config.js') text = text.replace(/backendUrl: "[^"]*"/, 'backendUrl: "http://localhost:8791/"');
+  if (file === '/index.html') {
+    text = text.replace("connect-src https://script.google.com https://script.googleusercontent.com", "connect-src http://localhost:8791");
+    if (FONTS) text = text.replace(/<link rel="preconnect"[^>]*>\n/, '').replace(/<link rel="stylesheet" href="https:\/\/fonts[^>]*>/, '<link rel="stylesheet" href="fonts.css">').replace("style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com", "style-src 'self'; font-src 'self'");
+  }
+  res.setHeader('Content-Type', TYPES[path.extname(full)] || 'text/plain');
+  res.end(text);
+}).listen(8790, () => console.log('screens on http://localhost:8790/  (passphrase: open sesame)'));
