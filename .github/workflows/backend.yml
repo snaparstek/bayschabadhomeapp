@@ -14,7 +14,7 @@ name: Update the Sheet's script
 on:
   push:
     branches: [main]
-    paths: ["backend/**"]
+    paths: ["backend/**", ".github/workflows/backend.yml", ".github/scripts/**"]
   workflow_dispatch:
 
 concurrency:
@@ -57,7 +57,7 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          node .github/scripts/signin-file.js
           node -e 'require("fs").writeFileSync(".clasp.json", JSON.stringify({ scriptId: process.env.SCRIPT_ID.trim(), rootDir: "backend" }))'
 
       - name: Publish the code and move the web app to it
