@@ -105,11 +105,21 @@
   }
 
   // ---- starting up
+  var waitingKey = null;     // a different person's link opened on a device where someone is signed in: ask before switching
   function takeKeyFromAddress() {
     var m = /^#k=([0-9a-f]{64})$/.exec(location.hash || "");
     if (!m) return;
-    if (store.get("key") !== m[1]) { store.set("key", m[1]); store.del("session"); }
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+    if (store.get("key") === m[1]) return;
+    if (store.get("session")) waitingKey = m[1];
+    else store.set("key", m[1]);
+  }
+  function askAboutLink() {
+    if (!waitingKey) return;
+    var key = waitingKey; waitingKey = null;
+    api("who", { key: key }).then(function (j) {
+      if (j.ok && S.me) { S.note = ""; S.sheet = { kind: "switch", key: key, name: j.name }; render(); }
+    }).catch(function () {});
   }
   function signedIn(j, key) {
     if (key) store.set("key", key);
@@ -123,9 +133,10 @@
   function start() {
     S.note = ""; S.pin = ""; S.firstPin = "";
     if (!cfg.backendUrl) return show("offline");
+    if (!store.get("session") && waitingKey) { store.set("key", waitingKey); waitingKey = null; }   // nobody is signed in after all
     if (store.get("session")) {
       api("me").then(function (j) {
-        if (j.ok) { S.me = j.me; setLang(j.me.language); show("home"); loadDay(); }
+        if (j.ok) { S.me = j.me; setLang(j.me.language); show("home"); loadDay(); askAboutLink(); }
         else show("offline");
       }).catch(function (e) { if (e.message !== "signed_out") show("offline"); });
       return;
@@ -469,6 +480,19 @@
               render(); loadPeople();
             }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
           } }))
+      ];
+    }
+    if (sh.kind === "switch") {
+      return [
+        el("h2", { text: t("switch_q", { name: sh.name }) }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("switch_to"), click: function () {
+            api("signout").catch(function () {}).then(function () {
+              store.del("session"); store.set("key", sh.key);
+              S.me = null; S.sheet = null; S.people = null; S.day = null; S.library = null; show("loading"); start();
+            });
+          } }),
+          el("button", { class: "btn main-action", type: "button", text: t("stay_as", { name: S.me.name }), click: closeSheet }))
       ];
     }
     if (sh.kind === "send") {

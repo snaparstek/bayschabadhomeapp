@@ -128,6 +128,19 @@ with sync_playwright() as p:
     m.reload(); expect(m.get_by_role("heading", name="Sin hacer")).to_have_count(0)
     ok("the next morning the admin is asked about what was not done and moves it to tomorrow; daily tasks are not asked about")
 
+    # --- someone else's link opened on a phone that is signed in
+    admin_link = BASE + "#k=" + a.evaluate("localStorage.getItem('bch_key')")
+    a.goto(link); expect(a.get_by_role("heading", name="Sign in as Rosa?")).to_be_visible(); shot(a, "19-switch")
+    a.get_by_role("button", name="Stay as Dov").click()
+    expect(a.get_by_role("heading", level=1)).to_contain_text("Dov"); a.reload(); expect(a.get_by_role("heading", level=1)).to_contain_text("Dov")
+    assert "#k=" not in a.url
+    ok("another person's link opened on a signed-in phone asks first; staying keeps the phone as it was")
+    a.goto(link); a.get_by_role("button", name="Switch", exact=True).click()
+    expect(a.get_by_text("Rosa")).to_be_visible(); pin(a, "7359"); expect(a.get_by_role("heading", level=1)).to_contain_text("Rosa")
+    a.get_by_role("button", name="Cuenta", exact=True).click(); a.get_by_role("button", name="Cerrar sesión").click()
+    a.goto(admin_link); pin(a, "4821"); expect(a.get_by_role("heading", level=1)).to_contain_text("Dov")
+    ok("choosing to switch opens the other person's door, and the first person's own link brings them back")
+
     # --- language
     a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Español").click()
     expect(a.get_by_role("button", name="Cerrar sesión")).to_be_visible(); shot(a, "9-account-es")
