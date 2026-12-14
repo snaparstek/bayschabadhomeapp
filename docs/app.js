@@ -135,7 +135,11 @@
       return;
     }
     fetch(cfg.backendUrl).then(function (r) { return r.json(); })
-      .then(function (j) { show(j && j.ok && j.needsSetup ? "setup" : (j && j.ok ? "closed" : "offline")); })
+      .then(function (j) {
+        if (!j || !j.ok) return show("offline");
+        if (!(Number(j.build) >= 6)) { S.note = "old_script"; return show("closed"); }   // the Sheet's script is older than these screens
+        show(j.needsSetup ? "setup" : "closed");
+      })
       .catch(function () { show("offline"); });
   }
 
@@ -146,7 +150,7 @@
   function doorClosed() {
     return el("div", { class: "door" },
       el("h1", { text: t("app") }),
-      el("div", { class: "tag", text: t(S.note === "link_off" ? "link_off" : "private_link") }),
+      el("div", { class: "tag", text: t(S.note === "link_off" || S.note === "old_script" ? S.note : "private_link") }),
       langToggle());
   }
   function doorOffline() {
