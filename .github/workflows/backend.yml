@@ -1,0 +1,89 @@
+name: Update the Sheet's script
+
+# When backend/ changes on main, this publishes it to the Google Sheet's script and moves the web app
+# to the new version, so nobody has to paste code into the script editor.
+#
+# It needs two repository secrets (Settings > Secrets and variables > Actions):
+#   CLASPRC_JSON  the sign-in file made once by "clasp login" (steps in the README)
+#   SCRIPT_ID     the script's ID (Apps Script editor > Project Settings)
+# The web app's address is read from docs/config.js and does not change.
+#
+# What it cannot do: approve a new Google permission. If the code starts using a new Google service,
+# the owner still runs any function once in the script editor and approves it.
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: backend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check the back end before publishing
+        run: node tests/backend.test.js
+
+      - name: Read the build number and the web app's address
+        id: info
+        run: |
+          build=$(sed -n "s/^var BUILD = '\([^']*\)';.*/\1/p" backend/Code.gs)
+          deployment=$(sed -n 's#.*script\.google\.com/macros/s/\([A-Za-z0-9_-]*\)/exec.*#\1#p' docs/config.js)
+          test -n "$build" && test -n "$deployment"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "deployment=$deployment" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to Google
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$SCRIPT_ID" ]; then
+            echo "::error::The secrets CLASPRC_JSON and SCRIPT_ID are not both set."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          node -e 'require("fs").writeFileSync(".clasp.json", JSON.stringify({ scriptId: process.env.SCRIPT_ID.trim(), rootDir: "backend" }))'
+
+      - name: Publish the code and move the web app to it
+        env:
+          BUILD: ${{ steps.info.outputs.build }}
+          DEPLOYMENT: ${{ steps.info.outputs.deployment }}
+        run: |
+          npx --yes @google/clasp@3.4.1 push --force
+          npx --yes @google/clasp@3.4.1 update-deployment "$DEPLOYMENT" --description "build $BUILD (${GITHUB_SHA::7})"
+
+      - name: Check that the web app answers with the new build
+        env:
+          BUILD: ${{ steps.info.outputs.build }}
+          DEPLOYMENT: ${{ steps.info.outputs.deployment }}
+        run: |
+          for try in 1 2 3 4 5 6; do
+            answer=$(curl -sL --max-time 30 "https://script.google.com/macros/s/$DEPLOYMENT/exec" || true)
+            if echo "$answer" | grep -q "\"build\":\"$BUILD\""; then
+              echo "The web app is on build $BUILD."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The web app did not answer with build $BUILD."
+          exit 1
+
+      - name: Remove the sign-in file
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json

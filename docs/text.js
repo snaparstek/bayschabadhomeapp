@@ -63,6 +63,7 @@ window.BCH_TEXT = {
     yourself: "That is you",
     failed: "That did not work",
     build: "Build {n}",
+    script: "Script {n}",
     delete_digit: "Delete",
     digits_entered: "{n} of 4"
   },
@@ -129,6 +130,7 @@ window.BCH_TEXT = {
     yourself: "Eres tú",
     failed: "No funcionó",
     build: "Versión {n}",
+    script: "Script {n}",
     delete_digit: "Borrar",
     digits_entered: "{n} de 4"
   }

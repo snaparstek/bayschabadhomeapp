@@ -58,9 +58,37 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 
 ## Updating the back end
 
-When `backend/Code.gs` changes in this repository:
+### Automatically
 
-1. Paste the new contents over `Code.gs` in the script editor and save.
+Once it is set up, a change to `backend/` on `main` publishes itself: the job in `.github/workflows/backend.yml` runs the back-end checks, puts the code into the Sheet's script, moves the web app to a new version at the same address, and then checks that the web app answers with the new build number. The account panel in the app shows which script build is answering.
+
+One-time setup, in a browser on a computer, signed in to the Google account that owns the Sheet:
+
+1. Open `script.google.com/home/usersettings` and turn **Google Apps Script API** on.
+2. Open Google Cloud Shell (`shell.cloud.google.com`) and paste these lines. They ask Google for permission to manage Apps Script projects and their deployments, and nothing else.
+
+   ```
+   mkdir -p bch && cd bch
+   echo '{"scriptId":"x","rootDir":"."}' > .clasp.json
+   echo '{"timeZone":"America/New_York","runtimeVersion":"V8","oauthScopes":["https://www.googleapis.com/auth/script.projects","https://www.googleapis.com/auth/script.deployments","https://www.googleapis.com/auth/script.webapp.deploy"]}' > appsscript.json
+   npx --yes @google/clasp@3.4.1 login --no-localhost --use-project-scopes
+   ```
+
+   Open the address it prints, choose the account and allow. The browser then lands on a page that does not load (its address starts with `http://localhost:8888`). Copy that whole address, paste it back into Cloud Shell and press Enter.
+3. In Cloud Shell, run `cat ~/.clasprc.json` and copy everything it prints, from the first `{` to the last `}`.
+4. In this repository on github.com: **Settings**, **Secrets and variables**, **Actions**, **New repository secret**. Name it `CLASPRC_JSON` and paste what you copied.
+5. In the Sheet's script editor, open **Project Settings** and copy the **Script ID**. Add it as a second secret named `SCRIPT_ID`.
+6. Back in Cloud Shell, run `rm -rf ~/.clasprc.json ~/bch` so no copy of the sign-in file is left there.
+
+`CLASPRC_JSON` is a key to the Apps Script projects of that Google account. It belongs only in the repository's secrets: never in a file here, and never in a chat. To withdraw it, remove "clasp" under **Third-party apps with account access** in the Google account's security settings.
+
+What stays by hand: when the code starts using a Google service it has not used before, run any function once in the script editor and approve the permission it asks for.
+
+### By hand
+
+If the automatic job is not set up, or fails:
+
+1. Paste the new contents of `backend/Code.gs` over `Code.gs` in the script editor and save.
 2. If the change uses a new Google permission, run any function once from the editor and approve it.
 3. Press **Deploy**, then **Manage deployments**, the pencil icon, set **Version** to **New version**, and **Deploy**. This keeps the same web app URL. Do not create a new deployment.
 
@@ -83,7 +111,6 @@ Recordings are sent to OpenAI to be turned into text. If a recording arrives whi
 
 ## What is not built yet
 
-- Automatic updates of the back end. For now, a changed `backend/Code.gs` has to be pasted into the script editor again and redeployed.
 - Every real screen of the app beyond the frame: tasks, hours, menus, shopping, guests and the rest.
 
 The full specification is kept in the Claude project "The Bays Chabad", in the document `bays-chabad-home-app-spec.md`.

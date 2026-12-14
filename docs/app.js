@@ -221,7 +221,14 @@
   function header(eyebrow, title, quiet) {
     return el("header", { class: "head" },
       el("div", null, el("div", { class: "eyebrow" + (quiet ? " quiet" : ""), text: eyebrow }), el("h1", { text: title })),
-      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: function () { S.sheet = { kind: "account" }; render(); } }));
+      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
+  }
+  // The account panel also shows which build of the Sheet's script is answering.
+  function openAccount() {
+    S.sheet = { kind: "account" }; render();
+    fetch(cfg.backendUrl).then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.build) { S.scriptBuild = String(j.build).slice(0, 12); if (S.sheet && S.sheet.kind === "account") render(); } })
+      .catch(function () {});
   }
   function greeting() {
     var h = new Date().getHours();
@@ -272,7 +279,7 @@
     return el("div", { class: "topbar" },
       el("div", { class: "brand" }, el("span", { class: "brand-mark" }, icon(ICONS.home, 22)), el("span", { text: t("app") })),
       admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("people", t("people"))) : null,
-      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: function () { S.sheet = { kind: "account" }; render(); } }));
+      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
   }
   function nav() {
     function item(id, label, d) {
@@ -294,7 +301,7 @@
     if (sh.kind === "account") {
       return [
         el("h2", { text: S.me.name }),
-        el("div", { class: "small quiet", text: t(S.me.role) + " · " + t("build", { n: cfg.build || "" }) }),
+        el("div", { class: "small quiet", text: t(S.me.role) + " · " + t("build", { n: cfg.build || "" }) + (S.scriptBuild ? " · " + t("script", { n: S.scriptBuild }) : "") }),
         el("label", { text: t("language") }),
         pills([["en", "English"], ["es", "Español"]], S.lang, function (lang) {
           setLang(lang); render();
