@@ -332,8 +332,18 @@ function paused_(rec) {
   return rec && rec.u > now_() ? { ok: false, error: 'paused', minutes: Math.ceil((rec.u - now_()) / 60000) } : null;
 }
 
+/** A new id that no row in the list has yet: a letter, the time to the second, and four digits. */
+function newId_(letter, list) {
+  var taken = {};
+  list.forEach(function (x) { taken[x.id] = 1; });
+  var stamp = letter + Utilities.formatDate(new Date(now_()), 'America/New_York', 'yyMMddHHmmss');
+  for (;;) {
+    var id = stamp + Math.floor(Math.random() * 9000 + 1000);
+    if (!taken[id]) return id;
+  }
+}
 function addMemberRow_(m, name, role, language) {
-  var id = 'M' + Utilities.formatDate(new Date(now_()), 'America/New_York', 'yyMMddHHmmss') + Math.floor(Math.random() * 90 + 10);
+  var id = newId_('M', m.list);
   var row = [];
   for (var i = 0; i < m.width; i++) row.push('');
   row[m.col.id] = id;
@@ -855,7 +865,7 @@ function saveTask_(c) {
   var tk = tasks_();
   var fields = { 'title en': plain_(titleEn, 120), 'title es': plain_(titleEs, 120), area: b.area, category: b.category, frequency: b.frequency, weight: b.weight, 'default owner': owner.id, deadline: date, active: active ? 'yes' : 'no' };
   if (!b.id) {
-    var id = 'T' + Utilities.formatDate(new Date(now_()), TZ, 'yyMMddHHmmss') + Math.floor(Math.random() * 90 + 10);
+    var id = newId_('T', tk.list);
     fields.id = id; fields['created by'] = c.me.id; fields['created on'] = today_();
     appendRows_(tk.t, [fields]);
     return { ok: true, id: id };

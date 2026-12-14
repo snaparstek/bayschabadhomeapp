@@ -56,6 +56,17 @@ test('a week is laid out once: daily tasks on every working day, weekly tasks sp
   assert.ok(!app.sheets.Schedule.rows.some((r) => r[2] === '2026-12-19' || r[2] === '2026-12-26'), 'nothing on Shabbos, this week or next');
 });
 
+test('tasks saved in the same second never share an id', () => {
+  const { app, task, A } = house();
+  const real = Math.random;
+  let n = 0;
+  Math.random = () => (n++ % 3 === 2 ? real() : 0.5);   // most draws repeat: the back end has to notice and draw again
+  const ids = [];
+  try { for (let i = 0; i < 30; i++) ids.push(task(A, { titleEn: 'Task ' + i })); } finally { Math.random = real; }
+  assert.strictEqual(new Set(ids).size, 30);
+  assert.strictEqual(new Set(app.sheets.Tasks.rows.slice(1).map((r) => r[0])).size, 30);
+});
+
 test('a person sees only their own tasks, and nothing about how often or how heavy', () => {
   const { admin, helper, task, day, A, H } = house();
   task(A, { titleEn: 'Admin only' }); task(H, { titleEn: 'Helper only' });
