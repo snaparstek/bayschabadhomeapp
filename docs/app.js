@@ -72,7 +72,8 @@
     mic: ["M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
     day: ["M4 7h16", "M4 12h16", "M4 17h10"],
     people: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20a6.5 6.5 0 0 1 13 0", "M16 4.5a3.5 3.5 0 0 1 0 6.5", "M18 14.5a6.5 6.5 0 0 1 3.5 5.5"],
-    back: ["M19 6H9l-5 6 5 6h10z", "M16 9.5l-4 5", "M12 9.5l4 5"]
+    back: ["M19 6H9l-5 6 5 6h10z", "M16 9.5l-4 5", "M12 9.5l4 5"],
+    home: ["M4 11l8-7 8 7", "M6 10v9h12v-9", "M10 19v-5h4v5"]
   };
 
   // ---- talking to the back end
@@ -262,6 +263,17 @@
         el("button", { class: "btn main-action wide push-down", type: "button", text: t("add_person"), click: function () { S.note = ""; S.form = { role: "member", language: "en" }; S.sheet = { kind: "add" }; render(); } }))
     ];
   }
+  // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
+  function topbar() {
+    var admin = S.me.role === "admin";
+    function item(id, label) {
+      return el("button", { type: "button", "aria-current": S.tab === id ? "page" : false, text: label, click: function () { S.tab = id; if (id === "people") loadPeople(); render(); } });
+    }
+    return el("div", { class: "topbar" },
+      el("div", { class: "brand" }, el("span", { class: "brand-mark" }, icon(ICONS.home, 22)), el("span", { text: t("app") })),
+      admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("people", t("people"))) : null,
+      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: function () { S.sheet = { kind: "account" }; render(); } }));
+  }
   function nav() {
     function item(id, label, d) {
       return el("button", { type: "button", "aria-current": S.tab === id ? "page" : false, click: function () { S.tab = id; if (id === "people") loadPeople(); render(); } }, icon(d), el("span", { text: label }));
@@ -435,7 +447,7 @@
     else if (S.screen === "pin") parts = [doorPin()];
     else {
       var admin = S.me.role === "admin";
-      parts = (admin && S.tab === "people" ? peopleScreen() : dayScreen());
+      parts = [topbar()].concat(admin && S.tab === "people" ? peopleScreen() : dayScreen());
       if (admin) parts = parts.concat([nav()], recParts());
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" }, sheetBody())));
     }
