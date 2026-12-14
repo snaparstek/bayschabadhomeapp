@@ -14,7 +14,7 @@ const fresh = () => load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: '
 
 test('a new house needs setup, and says nothing else', () => {
   const app = fresh();
-  assert.deepStrictEqual(app.get(), { ok: true, build: '6', needsSetup: true });
+  assert.deepStrictEqual(app.get(), { ok: true, build: app.ctx.BUILD, needsSetup: true });
 });
 
 test('the first admin needs the passphrase', () => {

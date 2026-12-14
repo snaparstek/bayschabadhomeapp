@@ -15,10 +15,13 @@
  * against the signed-in person's role before anything is read or changed (see ROUTES).
  * Link keys, PINs and sessions are kept only as scrambled values in the script properties, never in the Sheet.
  *
+ * Updates (build 7): a change to this file on the main branch is published to the Sheet's script by
+ * .github/workflows/backend.yml. Nobody needs to paste it into the editor.
+ *
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '6';
+var BUILD = '7';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
