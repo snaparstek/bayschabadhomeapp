@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '7';
+var BUILD = '8';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -109,7 +109,15 @@ var ROUTES = {
   addPerson: { who: 'admin',  run: addPerson_ },
   newLink:   { who: 'admin',  run: newLink_ },
   setActive: { who: 'admin',  run: setActive_ },
-  feedback:  { who: 'admin',  run: function (c) { return saveFeedback_(c.body, c.me.name); }, ownLock: true }
+  feedback:  { who: 'admin',  run: function (c) { return saveFeedback_(c.body, c.me.name); }, ownLock: true },
+  // tasks (build 8)
+  day:       { who: 'any',    run: day_ },
+  done:      { who: 'any',    run: done_ },
+  send:      { who: 'admin',  run: send_ },
+  decide:    { who: 'admin',  run: decide_ },
+  tasks:     { who: 'admin',  run: tasksList_ },
+  saveTask:  { who: 'admin',  run: saveTask_ },
+  notDoneTo: { who: 'admin',  run: setNotDoneTo_ }
 };
 
 function doPost(e) {
@@ -429,7 +437,7 @@ function people_(c) {
     people: members_().list.map(function (p) {
       var auth = null;
       try { auth = JSON.parse(all['A_' + p.id] || 'null'); } catch (err) {}
-      return { id: p.id, name: p.name, role: p.role, language: p.language, active: p.active, hasLink: !!auth, hasPin: !!(auth && auth.p) };
+      return { id: p.id, name: p.name, role: p.role, language: p.language, active: p.active, hasLink: !!auth, hasPin: !!(auth && auth.p), notDoneTo: all.NOT_DONE_TO === p.id };
     })
   };
 }
@@ -466,6 +474,405 @@ function setActive_(c) {
   m.sheet.getRange(person.row, m.col.active + 1).setValue(on ? 'yes' : 'no');
   if (!on) dropSessions_(c.props, person.id);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------- dates and the Jewish calendar (build 8)
+
+var TZ = 'America/New_York';
+function today_() { return Utilities.formatDate(new Date(now_()), TZ, 'yyyy-MM-dd'); }
+function stamp_() { return Utilities.formatDate(new Date(now_()), TZ, 'yyyy-MM-dd HH:mm'); }
+/** Days are handled as yyyy-MM-dd text and as whole-day numbers, so no clock or time zone can shift them. */
+function dayNum_(iso) { var p = iso.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+function iso_(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+function addDays_(iso, n) { return iso_(dayNum_(iso) + n); }
+function weekday_(iso) { return ((dayNum_(iso) + 4) % 7 + 7) % 7; }          // 0 is Sunday
+function weekStart_(iso) { return addDays_(iso, -weekday_(iso)); }           // weeks run Sunday to Shabbos
+function isIso_(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && iso_(dayNum_(v)) === v; }
+/** A date cell as yyyy-MM-dd, whether the Sheet kept it as text or turned it into a date. */
+function cellDate_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    return Utilities.formatDate(v, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  }
+  v = String(v == null ? '' : v).trim().slice(0, 10);
+  return isIso_(v) ? v : '';
+}
+
+/** Days from the start of the Hebrew calendar to Rosh Hashana of a Hebrew year, before the last adjustment. */
+function hebElapsed_(y) {
+  var months = Math.floor((235 * y - 234) / 19);
+  var parts = 12084 + 13753 * months;
+  var day = 29 * months + Math.floor(parts / 25920);
+  return (3 * (day + 1)) % 7 < 3 ? day + 1 : day;
+}
+/** The day number (as dayNum_) of 1 Tishrei of a Hebrew year. */
+function roshHashana_(y) {
+  var before = hebElapsed_(y - 1), here = hebElapsed_(y), after = hebElapsed_(y + 1);
+  var delay = after - here === 356 ? 2 : (here - before === 382 ? 1 : 0);
+  return -1373427 + here + delay - 719163;
+}
+var yomTovCache_ = {};
+/** The Yom Tov days of a Hebrew year, outside Israel: two days each, counted from that year's and the next Rosh Hashana. */
+function yomTovDays_(hy) {
+  if (!yomTovCache_[hy]) {
+    var rh = roshHashana_(hy), next = roshHashana_(hy + 1), days = {};
+    [0, 1, 9, 14, 15, 21, 22].forEach(function (o) { days[rh + o] = 1; });               // Rosh Hashana, Yom Kippur, Sukkos, Shmini Atzeres, Simchas Torah
+    [-163, -162, -157, -156, -113, -112].forEach(function (o) { days[next + o] = 1; });   // Pesach (first and last days), Shavuos
+    yomTovCache_[hy] = days;
+  }
+  return yomTovCache_[hy];
+}
+/** '' for a working day, or 'yomtov' or 'shabbos'. Nothing is ever scheduled on those. */
+function dayOff_(iso) {
+  var n = dayNum_(iso), gy = +iso.slice(0, 4);
+  if (yomTovDays_(gy + 3760)[n] || yomTovDays_(gy + 3761)[n]) return 'yomtov';
+  return weekday_(iso) === 6 ? 'shabbos' : '';
+}
+
+// ---------------------------------------------------------------- tasks (build 8)
+
+var AREAS = ['Home', 'Family', 'Bays Chabad'];
+var CATEGORIES = ['Cleaning', 'Organization', 'Maintenance', 'Fixing', 'Upgrade', 'Appointment', 'Gift', 'Event', 'Guests', 'Menu', 'Shopping'];
+var FREQUENCIES = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'one-time'];
+var MINUTES = { 1: 10, 2: 20, 3: 45, 4: 90, 5: 180 };   // what each weight counts as when days are kept level
+
+function table_(name, needed) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var values = sheet.getDataRange().getValues();
+  var head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var col = {};
+  needed.forEach(function (n) {
+    col[n] = head.indexOf(n);
+    if (col[n] < 0) throw new Error('The ' + name + ' tab is missing the column "' + n + '"');
+  });
+  return { sheet: sheet, col: col, width: head.length, values: values };
+}
+function setCell_(t, row, name, value) { t.sheet.getRange(row, t.col[name] + 1).setValue(value); }
+function appendRows_(t, objects) {
+  if (!objects.length) return;
+  var rows = objects.map(function (o) {
+    var row = [];
+    for (var i = 0; i < t.width; i++) row.push('');
+    Object.keys(o).forEach(function (k) { row[t.col[k]] = o[k]; });
+    return row;
+  });
+  t.sheet.getRange(t.sheet.getLastRow() + 1, 1, rows.length, t.width).setValues(rows);
+}
+
+/** The task library: one row per task. */
+function tasks_() {
+  var t = table_('Tasks', ['id', 'title en', 'title es', 'area', 'category', 'frequency', 'weight', 'default owner', 'deadline', 'active', 'created by', 'created on']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    var weight = Number(v[t.col.weight]);
+    list.push({
+      row: r + 1, id: id, titleEn: String(v[t.col['title en']] || ''), titleEs: String(v[t.col['title es']] || ''),
+      area: String(v[t.col.area] || ''), category: String(v[t.col.category] || ''),
+      frequency: String(v[t.col.frequency] || '').trim().toLowerCase(), weight: MINUTES[weight] ? weight : 2,
+      owner: String(v[t.col['default owner']] || '').trim(), date: cellDate_(v[t.col.deadline]),
+      active: String(v[t.col.active]).trim().toLowerCase() === 'yes'
+    });
+  }
+  return { t: t, list: list };
+}
+/** The schedule: one row per task on a given day. */
+function schedule_() {
+  var t = table_('Schedule', ['id', 'task id', 'date', 'week', 'owner', 'original owner', 'sent by', 'send mode', 'status', 'done at', 'done by', 'carried from', 'not-done decision', 'decided by', 'decided at']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({
+      row: r + 1, id: id, task: String(v[t.col['task id']] || '').trim(), date: cellDate_(v[t.col.date]), week: cellDate_(v[t.col.week]),
+      owner: String(v[t.col.owner] || '').trim(), original: String(v[t.col['original owner']] || '').trim(),
+      status: String(v[t.col.status] || '').trim().toLowerCase(), decision: String(v[t.col['not-done decision']] || '').trim()
+    });
+  }
+  return { t: t, list: list };
+}
+
+function hashOf_(text) {
+  var h = 7;
+  for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 1000003;
+  return h;
+}
+/** A monthly, quarterly or yearly task has one week in each period, chosen by its id so that such tasks spread out. */
+function slotWeek_(task, week) {
+  var y = week.slice(0, 4), mo = +week.slice(5, 7), start, n;
+  if (task.frequency === 'monthly') { start = week.slice(0, 8) + '01'; n = 4; }
+  else if (task.frequency === 'quarterly') { start = y + '-' + ('0' + (Math.floor((mo - 1) / 3) * 3 + 1)).slice(-2) + '-01'; n = 12; }
+  else { start = y + '-01-01'; n = 48; }
+  var first = weekStart_(addDays_(start, 6));   // the first week that begins on or after the first day of the period
+  return addDays_(first, 7 * (hashOf_(task.id) % n));
+}
+
+/** Minutes of work each person already has on each day of a week. */
+function loads_(sc, weightOf, week) {
+  var load = {};
+  sc.list.forEach(function (r) {
+    if (r.week !== week || r.status === 'moved') return;
+    load[r.owner + '|' + r.date] = (load[r.owner + '|' + r.date] || 0) + MINUTES[weightOf[r.task] || 2];
+  });
+  return load;
+}
+function lightest_(days, load, owner) {
+  var best = '';
+  days.forEach(function (d) { if (best === '' || (load[owner + '|' + d] || 0) < (load[owner + '|' + best] || 0)) best = d; });
+  return best;
+}
+function workDays_(week, from) {
+  var days = [];
+  for (var i = 0; i < 7; i++) {
+    var d = addDays_(week, i);
+    if (d >= from && !dayOff_(d)) days.push(d);
+  }
+  return days;
+}
+
+/** Lays out one week: every active task gets its rows for that week if it does not have them yet. Never touches a past day. */
+function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
+  var days = workDays_(week, today);
+  if (!days.length) return;
+  var load = loads_(sc, weightOf, week);
+  var seen = {}, ever = {};
+  sc.list.forEach(function (r) {
+    ever[r.task] = 1;
+    if (r.week === week) { seen[r.task + '|' + r.date] = 1; seen[r.task] = 1; }
+  });
+  tasks.forEach(function (t) {
+    if (!t.active || !activePeople[t.owner]) return;
+    var put = function (d) {
+      if (!d) return;
+      var row = { id: 'S' + d.replace(/-/g, '') + '-' + (sc.list.length + 1), task: t.id, date: d, week: week, owner: t.owner, original: '', status: 'open', decision: '', fresh: true };
+      sc.list.push(row); added.push(row);
+      seen[t.id + '|' + d] = 1; seen[t.id] = 1; ever[t.id] = 1;
+      load[t.owner + '|' + d] = (load[t.owner + '|' + d] || 0) + MINUTES[t.weight];
+    };
+    if (t.frequency === 'daily') { days.forEach(function (d) { if (!seen[t.id + '|' + d]) put(d); }); return; }
+    if (seen[t.id]) return;
+    if (t.frequency === 'weekly') return put(lightest_(days, load, t.owner));
+    if (t.frequency === 'one-time') {
+      if (ever[t.id]) return;
+      var current = week === weekStart_(today);
+      if (!t.date || t.date < today) return current ? put(lightest_(days, load, t.owner)) : undefined;   // no date, or its date has passed: this week
+      if (weekStart_(t.date) !== week) return;
+      var d = t.date;
+      while (dayOff_(d) && d > today) d = addDays_(d, -1);     // a date on Shabbos or Yom Tov moves to the working day before
+      return put(dayOff_(d) ? lightest_(days, load, t.owner) : d);
+    }
+    if (slotWeek_(t, week) === week) put(lightest_(days, load, t.owner));   // monthly, quarterly, yearly
+  });
+}
+
+/** Reads everything about tasks, turns open rows of earlier days into "not done", and lays out this week and next. */
+function plan_() {
+  var today = today_();
+  var m = members_(), tk = tasks_(), sc = schedule_();
+  var activePeople = {}, names = {}, byTask = {}, weightOf = {};
+  m.list.forEach(function (p) { names[p.id] = p.name; if (p.active) activePeople[p.id] = p; });
+  tk.list.forEach(function (t) { byTask[t.id] = t; weightOf[t.id] = t.weight; });
+  sc.list.forEach(function (r) {
+    if (r.status !== 'open' || !r.date || r.date >= today) return;
+    r.status = 'not done';
+    setCell_(sc.t, r.row, 'status', 'not done');
+    var t = byTask[r.task];
+    if (!t || t.frequency === 'daily' || !t.active) {          // a daily task simply comes again; nobody is asked about it
+      r.decision = 'comes again';
+      setCell_(sc.t, r.row, 'not-done decision', 'comes again');
+    }
+  });
+  var added = [], week = weekStart_(today);
+  layOutWeek_(week, today, tk.list, sc, activePeople, weightOf, added);
+  layOutWeek_(addDays_(week, 7), today, tk.list, sc, activePeople, weightOf, added);
+  var first = sc.t.sheet.getLastRow() + 1;
+  appendRows_(sc.t, added.map(function (r) { return { id: r.id, 'task id': r.task, date: r.date, week: r.week, owner: r.owner, status: 'open' }; }));
+  added.forEach(function (r, i) { r.row = first + i; });
+  return { today: today, week: week, members: m, tk: tk, sc: sc, activePeople: activePeople, names: names, byTask: byTask, weightOf: weightOf };
+}
+
+function notDoneTo_(props, plan) {
+  var id = props.getProperty('NOT_DONE_TO') || '';
+  return id && plan.activePeople[id] && plan.activePeople[id].role === 'admin' ? id : '';
+}
+function decides_(c, plan) {
+  var to = notDoneTo_(c.props, plan);
+  return c.me.role === 'admin' && (!to || to === c.me.id);
+}
+/** What a person is shown about one scheduled task. Frequency and weight never leave the back end here. */
+function taskView_(plan, r, language) {
+  var t = plan.byTask[r.task] || {};
+  return {
+    id: r.id, date: r.date, status: r.status, area: t.area || '', category: t.category || '',
+    title: (language === 'es' && t.titleEs) ? t.titleEs : (t.titleEn || t.titleEs || ''),
+    sent: !!r.original && r.original !== r.owner
+  };
+}
+
+/** A person's own week: their tasks, the days of the week, and for the admin who decides, what was not done. */
+function day_(c) {
+  var plan = plan_();
+  var out = { ok: true, today: plan.today, days: [], tasks: [] };
+  for (var i = 0; i < 7; i++) {
+    var d = addDays_(plan.week, i);
+    out.days.push({ date: d, off: dayOff_(d) });
+  }
+  plan.sc.list.forEach(function (r) {
+    if (r.owner === c.me.id && r.week === plan.week && r.status !== 'moved') out.tasks.push(taskView_(plan, r, c.me.language));
+  });
+  if (c.me.role === 'admin') {
+    out.people = Object.keys(plan.activePeople).map(function (id) { return { id: id, name: plan.names[id] }; });
+    if (decides_(c, plan)) {
+      var tomorrow = nextWorkDay_(plan.today);
+      var loadNow = loads_(plan.sc, plan.weightOf, weekStart_(tomorrow));
+      out.notDone = [];
+      plan.sc.list.forEach(function (r) {
+        if (r.status !== 'not done' || r.decision) return;
+        var v = taskView_(plan, r, c.me.language);
+        v.who = plan.names[r.owner] || '';
+        v.suggest = (loadNow[r.owner + '|' + tomorrow] || 0) + MINUTES[plan.weightOf[r.task] || 2] > 240 ? 'week' : 'tomorrow';
+        out.notDone.push(v);
+      });
+    }
+  }
+  return out;
+}
+function nextWorkDay_(iso) {
+  var d = addDays_(iso, 1);
+  while (dayOff_(d)) d = addDays_(d, 1);
+  return d;
+}
+function scheduledRow_(plan, id) {
+  for (var i = 0; i < plan.sc.list.length; i++) if (plan.sc.list[i].id === id) return plan.sc.list[i];
+  return null;
+}
+
+/** Marks a task done, or not done again. A person marks their own; an admin can mark anyone's. */
+function done_(c) {
+  var plan = plan_();
+  var r = scheduledRow_(plan, String(c.body.id || ''));
+  if (!r) return fail_('no_such_task');
+  if (r.owner !== c.me.id && c.me.role !== 'admin') return fail_('forbidden');
+  var want = c.body.done === true;
+  if (want && (r.status === 'open' || (r.status === 'not done' && r.decision !== 'tomorrow' && r.decision !== 'next week'))) {
+    setCell_(plan.sc.t, r.row, 'status', 'done');
+    setCell_(plan.sc.t, r.row, 'done at', stamp_());
+    setCell_(plan.sc.t, r.row, 'done by', c.me.id);
+  } else if (!want && r.status === 'done') {
+    setCell_(plan.sc.t, r.row, 'status', r.date < plan.today ? 'not done' : 'open');
+    setCell_(plan.sc.t, r.row, 'done at', '');
+    setCell_(plan.sc.t, r.row, 'done by', '');
+  } else return fail_('not_now');
+  return { ok: true };
+}
+
+/** An admin sends a task to someone else: just this once, or from now on. */
+function send_(c) {
+  var plan = plan_();
+  var r = scheduledRow_(plan, String(c.body.id || ''));
+  if (!r || r.status !== 'open') return fail_('no_such_task');
+  var to = String(c.body.to || '');
+  if (!plan.activePeople[to]) return fail_('no_such_person');
+  var always = c.body.mode === 'always';
+  if (!always && c.body.mode !== 'today') return fail_('bad_mode');
+  if (to === r.owner) return { ok: true };
+  var from = r.owner;
+  var move = function (row) {
+    setCell_(plan.sc.t, row.row, 'owner', to);
+    if (!row.original) setCell_(plan.sc.t, row.row, 'original owner', from);
+    setCell_(plan.sc.t, row.row, 'sent by', c.me.id);
+    setCell_(plan.sc.t, row.row, 'send mode', always ? 'from now on' : 'today');
+  };
+  move(r);
+  if (always) {
+    var t = plan.byTask[r.task];
+    if (t) setCell_(plan.tk.t, t.row, 'default owner', to);
+    plan.sc.list.forEach(function (o) { if (o !== r && o.task === r.task && o.owner === from && o.status === 'open' && o.date >= plan.today) move(o); });
+  }
+  return { ok: true };
+}
+
+/** What was not done: the deciding admin moves it to the next working day or to next week. The app picks the lightest day of next week. */
+function decide_(c) {
+  var plan = plan_();
+  if (!decides_(c, plan)) return fail_('forbidden');
+  var r = scheduledRow_(plan, String(c.body.id || ''));
+  if (!r || r.status !== 'not done' || r.decision) return fail_('no_such_task');
+  var date;
+  if (c.body.choice === 'tomorrow') date = nextWorkDay_(plan.today);
+  else if (c.body.choice === 'week') {
+    var next = addDays_(plan.week, 7);
+    date = lightest_(workDays_(next, plan.today), loads_(plan.sc, plan.weightOf, next), r.owner) || nextWorkDay_(addDays_(next, -1));
+  } else return fail_('bad_choice');
+  var owner = plan.activePeople[r.owner] ? r.owner : c.me.id;
+  appendRows_(plan.sc.t, [{ id: 'S' + date.replace(/-/g, '') + '-' + (plan.sc.list.length + 1), 'task id': r.task, date: date, week: weekStart_(date), owner: owner, status: 'open', 'carried from': r.id }]);
+  setCell_(plan.sc.t, r.row, 'status', 'moved');
+  setCell_(plan.sc.t, r.row, 'not-done decision', c.body.choice === 'tomorrow' ? 'tomorrow' : 'next week');
+  setCell_(plan.sc.t, r.row, 'decided by', c.me.id);
+  setCell_(plan.sc.t, r.row, 'decided at', stamp_());
+  return { ok: true, date: date };
+}
+
+/** Which admin is asked about tasks that were not done. With nobody chosen, every admin is. */
+function setNotDoneTo_(c) {
+  var id = String(c.body.id || '');
+  if (!id) { c.props.deleteProperty('NOT_DONE_TO'); return { ok: true }; }
+  var person = memberById_(members_().list, id);
+  if (!person || !person.active || person.role !== 'admin') return fail_('no_such_person');
+  c.props.setProperty('NOT_DONE_TO', id);
+  return { ok: true };
+}
+
+// ---- the task library (admins)
+
+function tasksList_(c) {
+  var tk = tasks_(), m = members_();
+  return {
+    ok: true,
+    tasks: tk.list.map(function (t) {
+      return { id: t.id, titleEn: t.titleEn, titleEs: t.titleEs, area: t.area, category: t.category, frequency: t.frequency, weight: t.weight, owner: t.owner, date: t.date, active: t.active };
+    }),
+    people: m.list.filter(function (p) { return p.active; }).map(function (p) { return { id: p.id, name: p.name }; })
+  };
+}
+
+/** Adds a task, or changes one. A task that is switched off, or given to someone else, takes its open rows with it. */
+function saveTask_(c) {
+  var b = c.body;
+  var titleEn = String(b.titleEn == null ? '' : b.titleEn).replace(/\s+/g, ' ').trim().slice(0, 120);
+  var titleEs = String(b.titleEs == null ? '' : b.titleEs).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!titleEn && !titleEs) return fail_('bad_title');
+  if (AREAS.indexOf(b.area) < 0) return fail_('bad_area');
+  if (CATEGORIES.indexOf(b.category) < 0) return fail_('bad_category');
+  if (FREQUENCIES.indexOf(b.frequency) < 0) return fail_('bad_frequency');
+  if (!MINUTES[b.weight]) return fail_('bad_weight');
+  var date = b.date ? String(b.date) : '';
+  if (date && (!isIso_(date) || b.frequency !== 'one-time')) return fail_('bad_date');
+  var m = members_();
+  var owner = memberById_(m.list, String(b.owner || ''));
+  if (!owner || !owner.active) return fail_('no_such_person');
+  var active = b.active !== false;
+  var tk = tasks_();
+  var fields = { 'title en': plain_(titleEn, 120), 'title es': plain_(titleEs, 120), area: b.area, category: b.category, frequency: b.frequency, weight: b.weight, 'default owner': owner.id, deadline: date, active: active ? 'yes' : 'no' };
+  if (!b.id) {
+    var id = 'T' + Utilities.formatDate(new Date(now_()), TZ, 'yyMMddHHmmss') + Math.floor(Math.random() * 90 + 10);
+    fields.id = id; fields['created by'] = c.me.id; fields['created on'] = today_();
+    appendRows_(tk.t, [fields]);
+    return { ok: true, id: id };
+  }
+  var old = null;
+  tk.list.forEach(function (t) { if (t.id === String(b.id)) old = t; });
+  if (!old) return fail_('no_such_task');
+  Object.keys(fields).forEach(function (k) { setCell_(tk.t, old.row, k, fields[k]); });
+  if (!active || owner.id !== old.owner) {
+    var sc = schedule_(), today = today_();
+    sc.list.forEach(function (r) {
+      if (r.task !== old.id || r.status !== 'open' || r.date < today) return;
+      if (!active) { setCell_(sc.t, r.row, 'status', 'moved'); setCell_(sc.t, r.row, 'not-done decision', 'switched off'); }
+      else if (r.owner === old.owner) setCell_(sc.t, r.row, 'owner', owner.id);
+    });
+  }
+  return { ok: true, id: old.id };
 }
 
 // ---------------------------------------------------------------- recordings

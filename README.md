@@ -11,15 +11,25 @@ This repository is public. It holds code only. No passwords, keys, email address
 | `docs/` | The screens people open. Served by GitHub Pages. A push to `main` updates the live site. |
 | `backend/` | The Google Apps Script that sits on the Google Sheet. It is pasted into the Sheet's script editor. |
 
-## Current stage: phase 1, the door and the frame
+## Current stage: phase 2, part one: tasks
 
-Front end build 7 with back end build 6:
+Front end build 10 with back end build 8. Phase 1 gave the door and the frame:
 
 - **Sign-in.** Each person has a private link and a 4-digit PIN they choose the first time they open it. A phone stays signed in for 30 days. Five wrong PINs bring a pause of 15 minutes, and each further pause is twice as long.
 - **Roles.** Admins and members. The back end checks the signed-in person's role on every request before it reads or changes anything, so a member cannot reach an admin's actions even by asking the back end directly.
 - **People.** Admins add people in the app, send each one their link, make a new link (which shuts the old link, the old PIN and every signed-in phone), and switch a person off.
 - **Languages.** English and Spanish, chosen per person and switchable in the app.
 - **The frame** in the house look, with the round feedback button for admins on every screen.
+
+Phase 2, part one, adds tasks:
+
+- **The task library.** Admins add and change tasks under Tasks: a title (with an optional Spanish title), an area, a category, whose task it is, how often it comes (every day, week, month, 3 months, year, or once on a date) and how long it takes.
+- **My day and This week.** Each person sees only their own tasks, as cards by category, and marks them done. Home and Family cards are green; Bays Chabad cards are blue. A member never sees how often a task comes or how long it takes.
+- **Scheduling.** The back end lays out this week and next. Weeks run Sunday to Shabbos. Shabbos and Yom Tov get no tasks (the Jewish calendar is worked out in the code). A weekly task lands on the person's lightest day; a monthly, quarterly or yearly task gets one week in its period, spread so they do not pile up.
+- **Sending.** An admin can send any of their own open tasks to another person, for today only or from now on.
+- **Not done.** A task still open when its day ends is marked not done. A daily task simply comes again. For any other, an admin is asked: tomorrow or next week. Every admin is asked until one is chosen under People.
+
+Still to come in phase 2: tasks tied to a Jewish date or season, a number of times a year, steps inside a big task, urgency, the kids' board and the ready-made maintenance tasks.
 
 The first admin is created in the app itself: with no admin yet, the site asks for a name, the `PASSPHRASE` script property and a PIN. After that the passphrase opens nothing.
 
@@ -28,6 +38,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 ### Checks
 
 - `node tests/backend.test.js` runs the back end's sign-in and role checks against stand-ins for Google's services.
+- `node tests/tasks.test.js` runs the task, scheduling and Jewish calendar checks the same way.
 - `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup

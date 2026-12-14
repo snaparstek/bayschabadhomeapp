@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 BASE = "http://localhost:8790/"
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 state = lambda: json.load(urllib.request.urlopen("http://localhost:8791/__state"))
+clock = lambda iso: urllib.request.urlopen("http://localhost:8791/__at?iso=" + iso).read()
 steps = []
 def ok(what): steps.append(what); print("ok  " + what)
 def shot(page, name):
@@ -23,6 +24,7 @@ with sync_playwright() as p:
         page.on("pageerror", lambda e: errors.append(str(e)))
         return page
 
+    clock("2026-12-14T15:00:00Z")   # the stand-in house starts on a Monday morning
     # --- the first admin
     a = new_phone(); a.goto(BASE)
     expect(a.get_by_text("First admin")).to_be_visible(); shot(a, "1-setup")
@@ -73,10 +75,63 @@ with sync_playwright() as p:
     pin(m, "0000"); expect(m.get_by_text("PIN incorrecto")).to_be_visible()
     pin(m, "7359"); expect(m.get_by_role("heading", level=1)).to_contain_text("Rosa"); ok("after signing out, a wrong PIN is refused and the right one opens the app")
 
+    # --- tasks
+    def add_task(title, es, category, who, often, date=None):
+        a.get_by_role("button", name="Add a task").click()
+        a.get_by_label("Title in English").fill(title)
+        if es: a.get_by_label("Title in Spanish").fill(es)
+        sheet = a.get_by_role("dialog")
+        sheet.get_by_role("button", name=category, exact=True).click()
+        sheet.get_by_role("button", name=who, exact=True).click()
+        sheet.get_by_role("button", name=often, exact=True).click()
+        if date: a.get_by_label("Date").fill(date)
+        sheet.get_by_role("button", name="Save").click()
+        expect(a.get_by_role("main").get_by_text(title)).to_be_visible()
+    a.get_by_role("navigation").get_by_role("button", name="Tasks").click()
+    add_task("Take out the recycling", "Sacar el reciclaje", "Cleaning", "Dov", "Every day")
+    add_task("Sweep the porch", "Barrer el porche", "Cleaning", "Rosa", "Every day")
+    add_task("Call 2 Shabbos guests", "", "Guests", "Dov", "Every day")
+    add_task("Return the library books", "Devolver los libros", "Organization", "Rosa", "Once", "2026-12-14")
+    expect(a.get_by_text("Rosa · Every day")).to_be_visible(); shot(a, "13-tasks")
+    assert a.locator("section.card.blue").count() == 1, "the Bays Chabad card is blue"
+    ok("an admin builds the task library; the Bays Chabad card leans blue")
+
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    expect(a.get_by_text("0 of 2 done")).to_be_visible()
+    a.get_by_role("button", name="Mark done: Take out the recycling").click()
+    expect(a.get_by_text("1 of 2 done")).to_be_visible(); shot(a, "14-my-day")
+    a.reload(); expect(a.get_by_text("1 of 2 done")).to_be_visible()
+    ok("an admin's day shows cards by category; marking done is kept")
+    a.get_by_role("button", name="This week").click()
+    expect(a.get_by_text("Shabbos", exact=True)).to_be_visible(); shot(a, "15-week")
+    a.get_by_role("button", name="Today", exact=True).click()
+
+    m.reload(); expect(m.get_by_text("Barrer el porche")).to_be_visible(); expect(m.get_by_text("Devolver los libros")).to_be_visible()
+    assert m.get_by_text("Sacar el reciclaje").count() == 0 and m.get_by_role("button", name="Enviar a otra persona").count() == 0
+    ok("the member sees her own tasks in Spanish, and no way to send them")
+    a.get_by_role("button", name="Send to someone else: Call 2 Shabbos guests").click()
+    a.get_by_role("dialog").get_by_role("button", name="Rosa", exact=True).click(); shot(a, "16-send")
+    a.get_by_role("dialog").get_by_role("button", name="Send", exact=True).click()
+    expect(a.get_by_text("1 of 1 done")).to_be_visible()
+    m.reload(); expect(m.get_by_text("Call 2 Shabbos guests")).to_be_visible(); shot(m, "17-member-tasks")
+    m.get_by_role("button", name="Marcar hecha: Barrer el porche").click(); expect(m.get_by_text("1 de 3 hechas")).to_be_visible()
+    ok("a task sent for today lands on her phone, and she marks her own work done")
+
+    clock("2026-12-15T15:00:00Z")   # the next morning: the library books were not returned
+    a.reload(); expect(a.get_by_role("heading", name="Not done")).to_be_visible(); shot(a, "18-not-done")
+    card = a.locator("section.attention")
+    expect(card.get_by_text("Return the library books")).to_be_visible(); expect(card.get_by_text("Call 2 Shabbos guests")).to_have_count(0)
+    card.get_by_role("button", name="Tomorrow").click()
+    expect(a.get_by_role("heading", name="Not done")).to_have_count(0)
+    moved = [r for r in state()["schedule"][1:] if r[11]]
+    assert len(moved) == 1 and moved[0][2] == "2026-12-16", moved
+    m.reload(); expect(m.get_by_role("heading", name="Sin hacer")).to_have_count(0)
+    ok("the next morning the admin is asked about what was not done and moves it to tomorrow; daily tasks are not asked about")
+
     # --- language
     a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Español").click()
     expect(a.get_by_role("button", name="Cerrar sesión")).to_be_visible(); shot(a, "9-account-es")
-    a.get_by_role("button", name="Cerrar", exact=True).click(); expect(a.get_by_role("heading", level=1)).to_have_text("Personas")
+    a.get_by_role("button", name="Cerrar", exact=True).click(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible()
     a.reload(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible(); ok("an admin switches to Spanish and it is remembered")
     a.get_by_role("button", name="Cuenta").click(); a.get_by_role("button", name="English").click(); a.get_by_role("button", name="Close", exact=True).click()
 

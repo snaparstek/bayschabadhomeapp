@@ -13,7 +13,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 http.createServer((req, res) => {   // the back end
   res.setHeader('Access-Control-Allow-Origin', '*');
-  if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, members: app.sheets.Members.rows }));
+  if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, members: app.sheets.Members.rows, schedule: app.sheets.Schedule.rows, tasks: app.sheets.Tasks.rows }));
+  if (req.url.startsWith('/__at?iso=')) { app.at(decodeURIComponent(req.url.slice(10))); return res.end('{}'); }   // the stand-in house's clock, for checks
   if (req.method === 'GET') return res.end(JSON.stringify(app.get()));
   let body = '';
   req.on('data', (c) => { body += c; });

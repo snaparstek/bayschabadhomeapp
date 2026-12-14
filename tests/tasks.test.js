@@ -1,0 +1,237 @@
+// Checks of tasks and scheduling in backend/Code.gs. Run: node tests/tasks.test.js
+const assert = require('assert');
+const { load } = require('./mock-google');
+
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
+const MON = '2026-12-14T15:00:00Z';   // Monday morning in New York; the week runs Sunday Dec 13 to Shabbos Dec 19
+
+function house(at = MON) {
+  const app = load({ props: { PASSPHRASE: 'open sesame' } });
+  app.at(at);
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  const add = (name, role, language) => {
+    const p = app.post({ action: 'addPerson', session: admin.session, name, role, language });
+    return Object.assign(app.post({ action: 'setpin', key: p.key, pin: '7359' }), { id: p.id });
+  };
+  const helper = add('Helper', 'member', 'es');
+  const task = (who, over) => {
+    const r = app.post(Object.assign({ action: 'saveTask', session: admin.session, titleEn: 'Task', area: 'Home', category: 'Cleaning', frequency: 'weekly', weight: 2, owner: who }, over));
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    return r.id;
+  };
+  const day = (person) => { const r = app.post({ action: 'day', session: person.session }); assert.strictEqual(r.ok, true, JSON.stringify(r)); return r; };
+  return { app, admin, helper, add, task, day, A: admin.me.id, H: helper.id };
+}
+
+test('Yom Tov and Shabbos are days off; the days around them are not', () => {
+  const { app } = house();
+  const off = (d) => app.ctx.dayOff_(d);
+  const yomTov = ['2025-04-13', '2025-04-14', '2025-04-19', '2025-04-20', '2025-06-02', '2025-06-03', '2025-09-23', '2025-09-24', '2025-10-02', '2025-10-07', '2025-10-08', '2025-10-14', '2025-10-15',
+    '2026-04-02', '2026-04-03', '2026-04-08', '2026-04-09', '2026-05-22', '2026-09-13', '2026-09-21', '2026-09-27', '2026-10-04',
+    '2027-04-22', '2027-04-23', '2027-04-28', '2027-04-29', '2027-06-11', '2027-10-03', '2027-10-11', '2027-10-17', '2027-10-24'];
+  yomTov.forEach((d) => assert.strictEqual(off(d), 'yomtov', d));
+  // Yom Tov that falls on Shabbos is still Yom Tov
+  ['2026-05-23', '2026-09-12', '2026-09-26', '2026-10-03', '2027-06-12', '2027-10-02', '2027-10-16', '2027-10-23'].forEach((d) => assert.strictEqual(off(d), 'yomtov', d));
+  // erev Yom Tov, chol hamoed, fast days, Chanukah and Purim are working days
+  ['2027-04-21', '2027-04-26', '2027-04-27', '2027-06-10', '2027-10-01', '2027-10-04', '2027-10-18', '2027-10-22', '2027-08-12', '2027-03-23', '2026-12-14'].forEach((d) => assert.strictEqual(off(d), '', d));
+  assert.strictEqual(off('2026-12-19'), 'shabbos'); assert.strictEqual(off('2027-04-24'), 'shabbos');
+});
+
+test('a week is laid out once: daily tasks on every working day, weekly tasks spread so days stay level', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  task(H, { frequency: 'daily', titleEn: 'Sweep', titleEs: 'Barrer' });
+  ['One', 'Two', 'Three', 'Four'].forEach((n) => task(A, { titleEn: n, weight: 3 }));
+  const mine = day(admin);
+  assert.strictEqual(mine.today, '2026-12-14');
+  assert.deepStrictEqual(mine.days.map((d) => d.off), ['', '', '', '', '', '', 'shabbos']);
+  assert.strictEqual(mine.tasks.length, 4);
+  assert.deepStrictEqual(mine.tasks.map((t) => t.date).sort(), ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'], 'one a day, none before today');
+  const hers = day(helper);
+  assert.deepStrictEqual(hers.tasks.map((t) => t.date), ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'], 'Monday to Friday, not Shabbos, not yesterday');
+  assert.ok(hers.tasks.every((t) => t.title === 'Barrer'), 'in her language');
+  const rows = app.sheets.Schedule.rows.length;
+  day(admin); day(helper);
+  assert.strictEqual(app.sheets.Schedule.rows.length, rows, 'opening the app again adds nothing');
+  assert.ok(!app.sheets.Schedule.rows.some((r) => r[2] === '2026-12-19' || r[2] === '2026-12-26'), 'nothing on Shabbos, this week or next');
+});
+
+test('a person sees only their own tasks, and nothing about how often or how heavy', () => {
+  const { admin, helper, task, day, A, H } = house();
+  task(A, { titleEn: 'Admin only' }); task(H, { titleEn: 'Helper only' });
+  const hers = day(helper);
+  assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
+  assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'sent', 'status', 'title']);
+  assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
+});
+
+test('the week of Pesach: nothing lands on Yom Tov or Shabbos', () => {
+  const { helper, task, day, H } = house('2027-04-18T14:00:00Z');   // Sunday; Pesach is Thursday and Friday
+  task(H, { frequency: 'daily' });
+  const r = day(helper);
+  assert.deepStrictEqual(r.days.map((d) => d.off), ['', '', '', '', 'yomtov', 'yomtov', 'shabbos']);
+  assert.deepStrictEqual(r.tasks.map((t) => t.date), ['2027-04-18', '2027-04-19', '2027-04-20', '2027-04-21']);
+});
+
+test('a one-time task goes on its date; a date on Shabbos moves to Friday; no date means this week', () => {
+  const { admin, task, day, A } = house();
+  task(A, { titleEn: 'Dated', frequency: 'one-time', date: '2026-12-16' });
+  task(A, { titleEn: 'On Shabbos', frequency: 'one-time', date: '2026-12-19' });
+  task(A, { titleEn: 'Whenever', frequency: 'one-time' });
+  task(A, { titleEn: 'Later', frequency: 'one-time', date: '2027-03-10' });
+  const by = Object.fromEntries(day(admin).tasks.map((t) => [t.title, t.date]));
+  assert.strictEqual(by['Dated'], '2026-12-16'); assert.strictEqual(by['On Shabbos'], '2026-12-18');
+  assert.ok(by['Whenever'] >= '2026-12-14' && by['Whenever'] <= '2026-12-18'); assert.strictEqual(by['Later'], undefined);
+  assert.strictEqual(day(admin).tasks.length, 3, 'and each only once');
+});
+
+test('done and not done again; a member cannot mark someone else\'s task, an admin can', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  task(A, { titleEn: 'Mine' }); task(H, { titleEn: 'Hers' });
+  const mine = day(admin).tasks[0], hers = day(helper).tasks[0];
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: mine.id, done: true }).error, 'forbidden');
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: hers.id, done: true }).ok, true);
+  assert.strictEqual(day(helper).tasks[0].status, 'done');
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: hers.id, done: true }).error, 'not_now');
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: hers.id, done: false }).ok, true);
+  assert.strictEqual(day(helper).tasks[0].status, 'open');
+  assert.strictEqual(app.post({ action: 'done', session: admin.session, id: hers.id, done: true }).ok, true);
+  assert.strictEqual(app.post({ action: 'done', session: admin.session, id: 'nope', done: true }).error, 'no_such_task');
+});
+
+test('sending a task: just this once leaves the task with its owner; from now on moves it for good', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  task(A, { titleEn: 'Dishes', frequency: 'daily' });
+  const today = day(admin).tasks.find((t) => t.date === '2026-12-14');
+  assert.strictEqual(app.post({ action: 'send', session: helper.session, id: today.id, to: H, mode: 'today' }).error, 'forbidden');
+  assert.strictEqual(app.post({ action: 'send', session: admin.session, id: today.id, to: 'nobody', mode: 'today' }).error, 'no_such_person');
+  assert.strictEqual(app.post({ action: 'send', session: admin.session, id: today.id, to: H, mode: 'today' }).ok, true);
+  let hers = day(helper).tasks;
+  assert.deepStrictEqual(hers.map((t) => [t.date, t.sent]), [['2026-12-14', true]]);
+  assert.strictEqual(day(admin).tasks.length, 4, 'the rest of the week stays with the owner');
+  const tomorrow = day(admin).tasks.find((t) => t.date === '2026-12-15');
+  assert.strictEqual(app.post({ action: 'send', session: admin.session, id: tomorrow.id, to: H, mode: 'always' }).ok, true);
+  assert.strictEqual(day(admin).tasks.length, 0);
+  assert.strictEqual(day(helper).tasks.length, 5);
+  assert.strictEqual(app.post({ action: 'tasks', session: admin.session }).tasks[0].owner, H);
+  app.at('2026-12-21T15:00:00Z');
+  assert.deepStrictEqual(day(helper).tasks.map((t) => t.date), ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25'], 'and next week it is hers from Sunday on');
+  assert.strictEqual(day(admin).tasks.length, 0);
+});
+
+test('what was not done goes to an admin: tomorrow or next week; daily tasks are never asked about', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  task(H, { titleEn: 'Daily thing', frequency: 'daily' });
+  task(H, { titleEn: 'Weekly thing', frequency: 'one-time', date: '2026-12-14', weight: 3 });
+  task(H, { titleEn: 'Other thing', frequency: 'one-time', date: '2026-12-14' });
+  day(helper);
+  app.at('2026-12-15T15:00:00Z');   // Tuesday: Monday's tasks were left open
+  const a = day(admin);
+  assert.deepStrictEqual(a.notDone.map((t) => [t.title, t.who, t.date]).sort(), [['Other thing', 'Helper', '2026-12-14'], ['Weekly thing', 'Helper', '2026-12-14']]);
+  assert.strictEqual(day(helper).notDone, undefined, 'a member is not asked');
+  const [one, two] = a.notDone;
+  assert.strictEqual(app.post({ action: 'decide', session: helper.session, id: one.id, choice: 'tomorrow' }).error, 'forbidden');
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: one.id, choice: 'never' }).error, 'bad_choice');
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: one.id, choice: 'tomorrow' }).date, '2026-12-16');
+  const next = app.post({ action: 'decide', session: admin.session, id: two.id, choice: 'week' }).date;
+  assert.ok(next >= '2026-12-20' && next <= '2026-12-25', next);
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: one.id, choice: 'tomorrow' }).error, 'no_such_task', 'only once');
+  assert.deepStrictEqual(day(admin).notDone, []);
+  const hers = day(helper).tasks;
+  assert.ok(hers.some((t) => t.title === one.title && t.date === '2026-12-16' && t.status === 'open'));
+  assert.ok(hers.some((t) => t.title === 'Daily thing' && t.date === '2026-12-14' && t.status === 'not done'));
+});
+
+test('on Friday, "tomorrow" means the next working day', () => {
+  const { app, admin, helper, task, day, H } = house('2026-12-17T15:00:00Z');   // Thursday
+  task(H, { frequency: 'one-time', date: '2026-12-17' });
+  day(helper);
+  app.at('2026-12-18T15:00:00Z');
+  const item = day(admin).notDone[0];
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: item.id, choice: 'tomorrow' }).date, '2026-12-20');
+});
+
+test('one admin can be the one who is asked about what was not done', () => {
+  const { app, admin, helper, add, task, day, H } = house();
+  const second = add('Admin Two', 'admin', 'en');
+  task(H, { frequency: 'one-time', date: '2026-12-14' });
+  day(helper);
+  app.at('2026-12-15T15:00:00Z');
+  assert.strictEqual(day(admin).notDone.length, 1); assert.strictEqual(day(second).notDone.length, 1);
+  assert.strictEqual(app.post({ action: 'notDoneTo', session: helper.session, id: second.id }).error, 'forbidden');
+  assert.strictEqual(app.post({ action: 'notDoneTo', session: admin.session, id: H }).error, 'no_such_person', 'not a member');
+  assert.strictEqual(app.post({ action: 'notDoneTo', session: admin.session, id: second.id }).ok, true);
+  assert.strictEqual(day(admin).notDone, undefined);
+  const item = day(second).notDone[0];
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: item.id, choice: 'tomorrow' }).error, 'forbidden');
+  assert.strictEqual(app.post({ action: 'decide', session: second.session, id: item.id, choice: 'tomorrow' }).ok, true);
+  assert.deepStrictEqual(app.post({ action: 'people', session: admin.session }).people.map((p) => p.notDoneTo), [false, false, true]);
+});
+
+test('a task done late leaves the not-done list', () => {
+  const { app, admin, helper, task, day, H } = house();
+  task(H, { frequency: 'one-time', date: '2026-12-14' });
+  const t = day(helper).tasks[0];
+  app.at('2026-12-15T15:00:00Z');
+  assert.strictEqual(day(admin).notDone.length, 1);
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: t.id, done: true }).ok, true);
+  assert.deepStrictEqual(day(admin).notDone, []);
+});
+
+test('only admins reach the task library; what they save is checked', () => {
+  const { app, admin, helper, task, A, H } = house();
+  for (const action of ['tasks', 'saveTask', 'send', 'decide', 'notDoneTo']) assert.strictEqual(app.post({ action, session: helper.session, titleEn: 'x' }).error, 'forbidden', action);
+  const base = { action: 'saveTask', session: admin.session, titleEn: 'T', area: 'Home', category: 'Cleaning', frequency: 'weekly', weight: 2, owner: A };
+  const bad = (over, code) => assert.strictEqual(app.post(Object.assign({}, base, over)).error, code, code);
+  bad({ titleEn: ' ' }, 'bad_title'); bad({ area: 'Garage' }, 'bad_area'); bad({ category: 'Fun' }, 'bad_category'); bad({ frequency: 'hourly' }, 'bad_frequency');
+  bad({ weight: 9 }, 'bad_weight'); bad({ owner: 'nobody' }, 'no_such_person'); bad({ date: '2026-12-16' }, 'bad_date'); bad({ frequency: 'one-time', date: '2026-02-31' }, 'bad_date');
+  bad({ id: 'T-missing' }, 'no_such_task');
+  assert.strictEqual(app.sheets.Tasks.rows.length, 1, 'nothing was saved');
+  const id = task(A, { titleEn: '=IMPORTRANGE("x")' });
+  assert.strictEqual(String(app.sheets.Tasks.rows[1][1])[0], "'", 'a title typed like a formula is kept as plain words');
+  const list = app.post({ action: 'tasks', session: admin.session });
+  assert.deepStrictEqual(list.tasks.map((t) => [t.id, t.frequency, t.weight, t.owner, t.active]), [[id, 'weekly', 2, A, true]]);
+  assert.deepStrictEqual(list.people.map((p) => p.name), ['Admin One', 'Helper']);
+});
+
+test('changing a task: a new owner takes its open rows, switching it off removes them', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  const id = task(A, { titleEn: 'Plants', frequency: 'daily' });
+  assert.strictEqual(day(admin).tasks.length, 5);
+  const save = (over) => app.post(Object.assign({ action: 'saveTask', session: admin.session, id, titleEn: 'Water the plants', area: 'Home', category: 'Cleaning', frequency: 'daily', weight: 1, owner: A }, over));
+  assert.strictEqual(save({ owner: H }).ok, true);
+  assert.strictEqual(day(admin).tasks.length, 0);
+  assert.deepStrictEqual([...new Set(day(helper).tasks.map((t) => t.title))], ['Water the plants']);
+  assert.strictEqual(save({ owner: H, active: false }).ok, true);
+  assert.strictEqual(day(helper).tasks.length, 0);
+  assert.strictEqual(app.post({ action: 'tasks', session: admin.session }).tasks[0].active, false);
+});
+
+test('a monthly task comes once a month, a weekly task once a week, over three months', () => {
+  const { app, admin, task, day, A } = house();
+  task(A, { titleEn: 'Monthly', frequency: 'monthly' }); task(A, { titleEn: 'Weekly' });
+  for (let w = 0; w < 13; w++) {
+    app.at(new Date(Date.parse(MON) + w * 7 * 86400000).toISOString());
+    if (w % 4 === 3) admin.session = app.post({ action: 'signin', key: admin.key, pin: '4821' }).session;   // a phone stays signed in 30 days
+    day(admin);
+  }
+  const tasks = Object.fromEntries(app.sheets.Tasks.rows.slice(1).map((r) => [r[0], r[1]]));
+  const rows = app.sheets.Schedule.rows.slice(1).map((r) => ({ title: tasks[r[1]], date: r[2], week: r[3] }));
+  const perMonth = {};
+  rows.filter((r) => r.title === 'Monthly').forEach((r) => { perMonth[r.date.slice(0, 7)] = (perMonth[r.date.slice(0, 7)] || 0) + 1; });
+  assert.strictEqual(perMonth['2027-01'], 1); assert.strictEqual(perMonth['2027-02'], 1); assert.ok((perMonth['2026-12'] || 0) <= 1);
+  const weeks = rows.filter((r) => r.title === 'Weekly').map((r) => r.week);
+  assert.strictEqual(new Set(weeks).size, weeks.length, 'never twice in a week');
+  assert.ok(weeks.length >= 13);
+});
+
+test('someone who was switched off gets no new tasks', () => {
+  const { app, admin, helper, task, day, H } = house();
+  task(H, { frequency: 'daily' });
+  app.post({ action: 'setActive', session: admin.session, id: H, active: false });
+  day(admin);
+  assert.strictEqual(app.sheets.Schedule.rows.length, 1);
+});
+
+console.log('\n' + passed + ' checks passed');

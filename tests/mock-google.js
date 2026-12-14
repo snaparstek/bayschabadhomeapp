@@ -39,6 +39,7 @@ function load(options = {}) {
   };
   const ss = {
     getSheetByName: (n) => sheets[n] || null,
+    getSpreadsheetTimeZone: () => 'America/New_York',
     insertSheet(n) { sheets[n] = sheet(n); return sheets[n]; }
   };
   const ctx = {
@@ -50,7 +51,13 @@ function load(options = {}) {
     Utilities: {
       getUuid: () => crypto.randomUUID(),
       computeHmacSha256Signature: (value, key) => Array.from(crypto.createHmac('sha256', key).update(value).digest()).map((b) => (b > 127 ? b - 256 : b)),
-      formatDate: (d) => d.toISOString().replace(/[-:T]/g, '').slice(2, 14),
+      formatDate(d, tz, pattern) {
+        const parts = {};
+        new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+          .formatToParts(d).forEach((x) => { parts[x.type] = x.value; });
+        return pattern.replace('yyyy', parts.year).replace('yy', parts.year.slice(2)).replace('MM', parts.month).replace('dd', parts.day)
+          .replace('HH', parts.hour).replace('mm', parts.minute).replace('ss', parts.second);
+      },
       base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
       newBlob: (bytes, mime, name) => ({ bytes, mime, name })
     },
@@ -79,9 +86,11 @@ function load(options = {}) {
   ctx.setup();
   let offset = 0;
   ctx.now_ = () => Date.now() + offset;
+  const setTime = (iso) => { offset = new Date(iso).getTime() - Date.now(); };   // e.g. '2026-12-14T15:00:00Z'
   return {
     ctx, props, sheets, files, fetched,
     later(ms) { offset += ms; },
+    at: setTime,
     get: () => JSON.parse(ctx.doGet().text),
     post: (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text),
     raw: (text) => JSON.parse(ctx.doPost({ postData: { contents: text } }).text)
