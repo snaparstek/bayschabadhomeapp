@@ -103,6 +103,8 @@ window.BCH_TEXT = {
     cat_Appointment: "Appointments", cat_Gift: "Gifts", cat_Event: "Events", cat_Guests: "Guests", cat_Menu: "Menus", cat_Shopping: "Shopping",
     freq_daily: "Every day", freq_weekly: "Every week", freq_monthly: "Every month", freq_quarterly: "Every 3 months", freq_yearly: "Every year", "freq_one-time": "Once",
     w1: "Quick", w2: "Short", w3: "Medium", w4: "Long", w5: "Big",
+    w1_time: "about 10 min", w2_time: "about 20 min", w3_time: "about 45 min", w4_time: "about 1½ hours", w5_time: "3 hours or more",
+    custom: "Custom", every: "Every", every_n: "Every {n} {unit}", unit_days: "Days", unit_weeks: "Weeks", unit_months: "Months",
     delete_digit: "Delete",
     digits_entered: "{n} of 4"
   },
@@ -209,6 +211,8 @@ window.BCH_TEXT = {
     cat_Appointment: "Citas", cat_Gift: "Regalos", cat_Event: "Eventos", cat_Guests: "Invitados", cat_Menu: "Menús", cat_Shopping: "Compras",
     freq_daily: "Cada día", freq_weekly: "Cada semana", freq_monthly: "Cada mes", freq_quarterly: "Cada 3 meses", freq_yearly: "Cada año", "freq_one-time": "Una vez",
     w1: "Rápida", w2: "Corta", w3: "Media", w4: "Larga", w5: "Grande",
+    w1_time: "unos 10 min", w2_time: "unos 20 min", w3_time: "unos 45 min", w4_time: "1½ horas aprox.", w5_time: "3 horas o más",
+    custom: "Otro", every: "Cada", every_n: "Cada {n} {unit}", unit_days: "Días", unit_weeks: "Semanas", unit_months: "Meses",
     delete_digit: "Borrar",
     digits_entered: "{n} de 4"
   }

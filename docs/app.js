@@ -367,6 +367,11 @@
   var CATEGORIES = ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade", "Appointment", "Gift", "Event", "Guests", "Menu", "Shopping"];
   var FREQUENCIES = ["daily", "weekly", "monthly", "quarterly", "yearly", "one-time"];
   var AREA_OF = { Appointment: "Family", Gift: "Family", Event: "Bays Chabad", Guests: "Bays Chabad" };
+  var CUSTOM = /^every (\d{1,2}) (days|weeks|months)$/;
+  function freqText(f) {
+    var m = CUSTOM.exec(f || "");
+    return m ? t("every_n", { n: m[1], unit: t("unit_" + m[2]).toLowerCase() }) : t("freq_" + f);
+  }
   function loadLibrary() {
     return api("tasks").then(function (j) { if (j.ok) { S.library = j; render(); } }).catch(function () {});
   }
@@ -392,7 +397,7 @@
             var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
             return el("div", { class: "row" },
               el("div", { class: "grow" }, el("div", { class: "title", text: title }),
-                el("div", { class: "small quiet", text: personName(x.owner) + " · " + t("freq_" + x.frequency) + (x.active ? "" : " · " + t("off")) })),
+                el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + (x.active ? "" : " · " + t("off")) })),
               el("button", { class: "btn small-btn", type: "button", "aria-label": title, click: function () {
                 S.note = ""; S.form = { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date, active: x.active };
                 S.sheet = { kind: "task" }; render();
@@ -547,6 +552,7 @@
     }
     if (sh.kind === "task") {
       var tf = S.form;
+      var own = CUSTOM.exec(tf.frequency || "");
       var people = ((S.library && S.library.people) || (S.day && S.day.people) || []).map(function (x) { return [x.id, x.name]; });
       var field = function (id, key, label) {
         return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: "120", autocomplete: "off", value: tf[key] || "", input: function (e) { tf[key] = e.target.value; } })];
@@ -562,10 +568,25 @@
         el("label", { text: t("who") }),
         pills(people, tf.owner, function (v) { tf.owner = v; render(); }),
         el("label", { text: t("how_often") }),
-        pills(FREQUENCIES.map(function (f) { return [f, t("freq_" + f)]; }), tf.frequency, function (v) { tf.frequency = v; if (v !== "one-time") tf.date = ""; render(); }),
+        pills(FREQUENCIES.map(function (f) { return [f, t("freq_" + f)]; }).concat([["custom", t("custom")]]), own ? "custom" : tf.frequency, function (v) {
+          tf.frequency = v === "custom" ? "every 2 weeks" : v; if (v !== "one-time") tf.date = ""; render();
+        }),
+        own ? el("div", { class: "every" },
+          el("label", { for: "task-every", text: t("every") }),
+          el("input", { id: "task-every", type: "number", inputmode: "numeric", min: "2", max: "52", value: own[1], input: function (e) {
+            var n = parseInt(e.target.value, 10);
+            if (n >= 2 && n <= 52) tf.frequency = "every " + n + " " + own[2];
+          } }),
+          pills(["days", "weeks", "months"].map(function (u) { return [u, t("unit_" + u)]; }), own[2], function (u) {
+            var now = CUSTOM.exec(tf.frequency);
+            tf.frequency = "every " + Math.min(+now[1], { days: 30, weeks: 52, months: 24 }[u]) + " " + u; render();
+          })) : null,
         tf.frequency === "one-time" ? [el("label", { for: "task-date", text: t("on_date") }), el("input", { id: "task-date", type: "date", value: tf.date || "", input: function (e) { tf.date = e.target.value; } })] : null,
         el("label", { text: t("how_long") }),
-        pills([1, 2, 3, 4, 5].map(function (w) { return [w, t("w" + w)]; }), tf.weight, function (v) { tf.weight = v; render(); }),
+        el("div", { class: "pills two-line" }, [1, 2, 3, 4, 5].map(function (w) {
+          return el("button", { type: "button", "aria-pressed": String(tf.weight === w), click: function () { tf.weight = w; render(); } },
+            el("span", { text: t("w" + w) }), el("span", { class: "sub", text: t("w" + w + "_time") }));
+        })),
         tf.id ? pills([[true, t("switch_on")], [false, t("switch_off")]], tf.active, function (v) { tf.active = v; render(); }) : null,
         el("div", { class: "note", role: "status", text: S.note }),
         el("div", { class: "btn-row" },

@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '9';
+var BUILD = '10';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -570,6 +570,13 @@ function dayOff_(iso) {
 var AREAS = ['Home', 'Family', 'Bays Chabad'];
 var CATEGORIES = ['Cleaning', 'Organization', 'Maintenance', 'Fixing', 'Upgrade', 'Appointment', 'Gift', 'Event', 'Guests', 'Menu', 'Shopping'];
 var FREQUENCIES = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'one-time'];
+/** A custom frequency is written "every 3 days", "every 2 weeks" or "every 6 months". Returns {n, unit} or null. */
+function custom_(frequency) {
+  var m = /^every (\d{1,2}) (days|weeks|months)$/.exec(String(frequency || ''));
+  if (!m) return null;
+  var n = +m[1], most = { days: 30, weeks: 52, months: 24 }[m[2]];
+  return n >= 2 && n <= most ? { n: n, unit: m[2] } : null;
+}
 var MINUTES = { 1: 10, 2: 20, 3: 45, 4: 90, 5: 180 };   // what each weight counts as when days are kept level
 
 function table_(name, needed) {
@@ -687,7 +694,29 @@ function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
       load[t.owner + '|' + d] = (load[t.owner + '|' + d] || 0) + MINUTES[t.weight];
     };
     if (t.frequency === 'daily') { days.forEach(function (d) { if (!seen[t.id + '|' + d]) put(d); }); return; }
+    var own = custom_(t.frequency);
+    if (own && own.unit === 'days') {
+      // every N days, counted from a day fixed by the task; a turn that falls on Shabbos or Yom Tov moves to the working day before
+      for (var i = 0; i < 7; i++) {
+        var due = addDays_(week, i);
+        if (due < today || (dayNum_(due) - hashOf_(t.id)) % own.n !== 0) continue;
+        var at = due;
+        while (at >= week && days.indexOf(at) < 0) at = addDays_(at, -1);                                     // the working day before
+        if (at < week) { at = due; while (weekStart_(at) === week && days.indexOf(at) < 0) at = addDays_(at, 1); }   // or, failing that, the next one
+        if (weekStart_(at) === week && !seen[t.id + '|' + at]) put(at);
+      }
+      return;
+    }
     if (seen[t.id]) return;
+    if (own && own.unit === 'weeks') {
+      if ((Math.floor(dayNum_(week) / 7) - hashOf_(t.id)) % own.n === 0) put(lightest_(days, load, t.owner));
+      return;
+    }
+    if (own && own.unit === 'months') {
+      var months = +week.slice(0, 4) * 12 + +week.slice(5, 7);
+      if ((months - hashOf_(t.id)) % own.n === 0 && slotWeek_({ id: t.id, frequency: 'monthly' }, week) === week) put(lightest_(days, load, t.owner));
+      return;
+    }
     if (t.frequency === 'weekly') return put(lightest_(days, load, t.owner));
     if (t.frequency === 'one-time') {
       if (ever[t.id]) return;
@@ -881,7 +910,7 @@ function saveTask_(c) {
   if (!titleEn && !titleEs) return fail_('bad_title');
   if (AREAS.indexOf(b.area) < 0) return fail_('bad_area');
   if (CATEGORIES.indexOf(b.category) < 0) return fail_('bad_category');
-  if (FREQUENCIES.indexOf(b.frequency) < 0) return fail_('bad_frequency');
+  if (FREQUENCIES.indexOf(b.frequency) < 0 && !custom_(b.frequency)) return fail_('bad_frequency');
   if (!MINUTES[b.weight]) return fail_('bad_weight');
   var date = b.date ? String(b.date) : '';
   if (date && (!isIso_(date) || b.frequency !== 'one-time')) return fail_('bad_date');

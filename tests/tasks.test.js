@@ -4,6 +4,7 @@ const { load } = require('./mock-google');
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
+const DAY = 86400000;
 const MON = '2026-12-14T15:00:00Z';   // Monday morning in New York; the week runs Sunday Dec 13 to Shabbos Dec 19
 
 function house(at = MON) {
@@ -54,6 +55,35 @@ test('a week is laid out once: daily tasks on every working day, weekly tasks sp
   day(admin); day(helper);
   assert.strictEqual(app.sheets.Schedule.rows.length, rows, 'opening the app again adds nothing');
   assert.ok(!app.sheets.Schedule.rows.some((r) => r[2] === '2026-12-19' || r[2] === '2026-12-26'), 'nothing on Shabbos, this week or next');
+});
+
+test('a custom time frame: every N days, weeks or months', () => {
+  const { app, admin, task, A } = house();
+  const bad = (frequency) => app.post({ action: 'saveTask', session: admin.session, titleEn: 'X', area: 'Home', category: 'Cleaning', frequency, weight: 2, owner: A }).error;
+  ['every 1 days', 'every 31 days', 'every 53 weeks', 'every 25 months', 'every 2 years', 'every two weeks', 'every 2 weeks '].forEach((f) => assert.strictEqual(bad(f), 'bad_frequency', f));
+  const d3 = task(A, { titleEn: 'Every 3 days', frequency: 'every 3 days' });
+  const w2 = task(A, { titleEn: 'Every 2 weeks', frequency: 'every 2 weeks' });
+  const m2 = task(A, { titleEn: 'Every 2 months', frequency: 'every 2 months' });
+  let session = admin.session;
+  for (let i = 0; i < 26 * 7; i++) {          // half a year, a day at a time
+    let r = app.post({ action: 'day', session });
+    if (r.error === 'signed_out') { session = app.post({ action: 'signin', key: admin.key, pin: '4821' }).session; r = app.post({ action: 'day', session }); }
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    app.later(DAY);
+  }
+  const rows = app.sheets.Schedule.rows.slice(1).map((r) => ({ task: r[1], date: String(r[2]).slice(0, 10), week: String(r[3]).slice(0, 10) }));
+  const of = (id) => rows.filter((r) => r.task === id).map((r) => r.date).sort();
+  rows.forEach((r) => assert.strictEqual(app.ctx.dayOff_(r.date), '', r.date + ' is a working day'));
+  const days = of(d3), num = (d) => Date.parse(d) / 86400000;
+  assert.ok(days.length >= 58 && days.length <= 67, 'about every third day: ' + days.length);
+  assert.strictEqual(new Set(days).size, days.length, 'never twice on a day');
+  for (let i = 1; i < days.length; i++) assert.ok(num(days[i]) - num(days[i - 1]) >= 1 && num(days[i]) - num(days[i - 1]) <= 6, days[i - 1] + ' to ' + days[i]);   // 6 only across a three-day Yom Tov and Shabbos
+  const weeks = of(w2).map((d) => app.ctx.weekStart_(d));
+  assert.ok(weeks.length >= 12 && weeks.length <= 14, 'every other week: ' + weeks.length);
+  for (let i = 1; i < weeks.length; i++) assert.strictEqual(num(weeks[i]) - num(weeks[i - 1]), 14);
+  const months = of(m2).map((d) => +d.slice(0, 4) * 12 + +d.slice(5, 7));
+  assert.ok(months.length >= 2 && months.length <= 4, 'every other month: ' + months.length);
+  for (let i = 1; i < months.length; i++) assert.strictEqual(months[i] - months[i - 1], 2);
 });
 
 test('tasks saved in the same second never share an id', () => {
