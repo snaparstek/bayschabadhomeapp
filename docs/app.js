@@ -6,7 +6,7 @@
   var cfg = window.BCH_CONFIG || {};
   var TEXT = window.BCH_TEXT;
   var root = document.getElementById("app");
-  var PUBLIC = { who: 1, bootstrap: 1, setpin: 1, signin: 1 };
+  var PUBLIC = { who: 1, bootstrap: 1, recover: 1, setpin: 1, signin: 1 };
   var MAX_SECONDS = 120;
 
   // ---- this device's memory: the link key, the session, the language
@@ -18,7 +18,7 @@
   };
 
   var S = {
-    screen: "loading",          // loading, closed, offline, setup, pin, home
+    screen: "loading",          // loading, closed, lost, offline, setup, pin, home
     lang: store.get("lang") === "es" ? "es" : "en",
     me: null, who: null,
     pin: "", firstPin: "", note: "", busy: false,
@@ -100,7 +100,7 @@
   function errorText(j) {
     if (!j) return t("no_answer");
     if (j.error === "paused") return t("paused", { n: j.minutes || 15 });
-    var known = ["wrong_passphrase", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date"];
+    var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date"];
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
   }
 
@@ -167,7 +167,34 @@
     return el("div", { class: "door" },
       el("h1", { text: t("app") }),
       el("div", { class: "tag", text: t(S.note === "link_off" || S.note === "old_script" ? S.note : "private_link") }),
+      S.note === "old_script" ? null : el("button", { class: "link-btn push-down", type: "button", text: t("lost_link"), click: function () { S.form = {}; S.note = ""; show("lost"); } }),
       langToggle());
+  }
+  // An admin who has lost their link gets a fresh one with their name and the passphrase, then chooses a PIN.
+  function doorLost() {
+    var f = S.form;
+    function field(id, label, type, extra) {
+      var input = el("input", Object.assign({ id: id, type: type, value: f[id] || "", autocomplete: "off", input: function (e) { f[id] = e.target.value; } }, extra || {}));
+      return [el("label", { for: id, text: label }), input];
+    }
+    return el("form", { class: "door", submit: function (e) {
+      e.preventDefault();
+      if (S.busy) return;
+      S.busy = true; S.note = ""; render();
+      api("recover", { passphrase: f.pass || "", name: f.name || "" })
+        .then(function (j) {
+          if (!j.ok) { S.note = errorText(j); return show("lost"); }
+          store.set("key", j.key); store.del("session"); S.form = {}; show("loading"); start();
+        })
+        .catch(function () { S.note = t("no_answer"); show("lost"); });
+    } },
+      el("div", null, el("div", { class: "eyebrow", text: t("lost_link") }), el("h1", { text: t("app") })),
+      el("div", { class: "card" },
+        field("name", t("name"), "text", { maxlength: "40" }),
+        field("pass", t("passphrase"), "password")),
+      el("div", { class: "note", role: "status", text: S.note }),
+      el("button", { class: "btn main-action wide", type: "submit", disabled: S.busy, text: t("continue") }),
+      el("button", { class: "link-btn", type: "button", text: t("back"), click: function () { S.form = {}; S.note = ""; show("closed"); } }));
   }
   function doorOffline() {
     return el("div", { class: "door" },
@@ -670,6 +697,7 @@
     else if (S.screen === "closed") parts = [doorClosed()];
     else if (S.screen === "offline") parts = [doorOffline()];
     else if (S.screen === "setup") parts = [doorSetup()];
+    else if (S.screen === "lost") parts = [doorLost()];
     else if (S.screen === "pin") parts = [doorPin()];
     else {
       var admin = S.me.role === "admin";

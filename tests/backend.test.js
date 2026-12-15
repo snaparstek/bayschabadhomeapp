@@ -51,6 +51,44 @@ test('wrong passphrases bring a pause', () => {
   firstAdmin(app);
 });
 
+test('an admin who lost their link gets a fresh one with their name and the passphrase', () => {
+  const app = fresh(); const first = firstAdmin(app);
+  const added = app.post({ action: 'addPerson', session: first.session, name: 'Helper', role: 'member', language: 'es' });
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'nope', name: 'First Admin' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'recover', name: 'First Admin' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'open sesame', name: 'Nobody' }).error, 'no_such_admin');
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'open sesame', name: '' }).error, 'no_such_admin');
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'open sesame', name: 'Helper' }).error, 'no_such_admin', 'not for members');
+  assert.strictEqual(app.post({ action: 'me', session: first.session }).ok, true, 'nothing changed so far');
+  const r = app.post({ action: 'recover', passphrase: 'open sesame', name: '  first admin ' });
+  assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.match(r.key, /^[0-9a-f]{64}$/);
+  assert.deepStrictEqual(Object.keys(r).sort(), ['key', 'ok'], 'a link only: no session without a PIN');
+  assert.strictEqual(app.post({ action: 'me', session: first.session }).error, 'signed_out', 'old phones are signed out');
+  assert.strictEqual(app.post({ action: 'who', key: first.key }).error, 'bad_key', 'the old link is shut');
+  assert.strictEqual(app.post({ action: 'signin', key: r.key, pin: '4821' }).ok, false, 'the old PIN is gone');
+  assert.deepStrictEqual(app.post({ action: 'who', key: r.key }), { ok: true, name: 'First Admin', language: 'en', hasPin: false });
+  const again = app.post({ action: 'setpin', key: r.key, pin: '9035' });
+  assert.strictEqual(again.ok, true); assert.strictEqual(again.me.role, 'admin');
+  assert.strictEqual(app.post({ action: 'who', key: added.key }).ok, true, 'other people are untouched');
+  assert.ok(!JSON.stringify(app.props).includes(r.key), 'the new key is kept scrambled too');
+});
+
+test('guessing the passphrase on the lost-link door brings a pause', () => {
+  const app = fresh(); firstAdmin(app);
+  for (let i = 0; i < 4; i++) assert.strictEqual(app.post({ action: 'recover', passphrase: 'guess' + i, name: 'First Admin' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'guess', name: 'First Admin' }).error, 'paused');
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'open sesame', name: 'First Admin' }).error, 'paused', 'even the right one waits');
+  app.later(16 * MIN);
+  assert.strictEqual(app.post({ action: 'recover', passphrase: 'open sesame', name: 'First Admin' }).ok, true);
+});
+
+test('with no passphrase set, the lost-link door stays shut', () => {
+  const app = fresh(); firstAdmin(app);
+  delete app.props.PASSPHRASE;
+  assert.strictEqual(app.post({ action: 'recover', passphrase: '', name: 'First Admin' }).error, 'wrong_passphrase');
+  assert.strictEqual(app.post({ action: 'recover', name: 'First Admin' }).error, 'wrong_passphrase');
+});
+
 test('nothing used to sign in is kept in readable form', () => {
   const app = fresh(); const r = firstAdmin(app, '4821');
   const stored = JSON.stringify(app.props) + JSON.stringify(app.sheets.Members.rows);

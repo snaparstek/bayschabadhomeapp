@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '8';
+var BUILD = '9';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -100,6 +100,7 @@ function doGet() {
 var ROUTES = {
   who:       { who: 'public', run: who_ },
   bootstrap: { who: 'public', run: bootstrap_ },
+  recover:   { who: 'public', run: recover_ },
   setpin:    { who: 'public', run: setPin_ },
   signin:    { who: 'public', run: signIn_ },
   me:        { who: 'any',    run: function (c) { return { ok: true, me: publicMember_(c.me) }; } },
@@ -391,6 +392,32 @@ function bootstrap_(c) {
   writeAuth_(c.props, id, auth);
   c.props.deleteProperty('BOOT');
   return { ok: true, key: key, session: openSession_(c.props, id), me: { id: id, name: name, role: 'admin', language: language } };
+}
+
+/**
+ * For an admin who has lost their link: with the PASSPHRASE and their own name they get a fresh one.
+ * As with any new link, the old link, the PIN and every signed-in phone of theirs stop working.
+ * Wrong passphrases bring the same pauses as wrong PINs. Members cannot use this; an admin makes their links.
+ */
+function recover_(c) {
+  var guard = null;
+  try { guard = JSON.parse(c.props.getProperty('LOST') || 'null'); } catch (err) {}
+  guard = guard || { f: 0, u: 0 };
+  var wait = paused_(guard);
+  if (wait) return wait;
+  var expected = c.props.getProperty('PASSPHRASE');
+  if (!expected || typeof c.body.passphrase !== 'string' || !same_(c.body.passphrase, expected)) {
+    var started = wrongTry_(guard);
+    c.props.setProperty('LOST', JSON.stringify(guard));
+    return started ? paused_(guard) : fail_('wrong_passphrase');
+  }
+  var name = cleanName_(c.body.name).toLowerCase();
+  var found = members_().list.filter(function (p) {
+    return p.active && p.role === 'admin' && String(p.name).trim().toLowerCase() === name;
+  });
+  if (!name || found.length !== 1) return fail_('no_such_admin');
+  c.props.deleteProperty('LOST');
+  return { ok: true, key: issueKey_(c.props, found[0].id) };
 }
 
 /** First visit with a link: the person chooses their PIN. Works only while none is set. */

@@ -178,6 +178,18 @@ with sync_playwright() as p:
     s.goto(BASE + "#k=" + "ab" * 32); expect(s.get_by_text("This link no longer works")).to_be_visible()
     ok("with no link, or a made-up one, the app stays closed")
 
+    # --- an admin who lost their link
+    s.goto(BASE); s.get_by_role("button", name="Lost my link").click(); shot(s, "20-lost")
+    s.get_by_label("Name").fill("Dov"); s.get_by_label("Passphrase").fill("wrong"); s.get_by_role("button", name="Continue").click()
+    expect(s.get_by_text("Wrong passphrase")).to_be_visible()
+    s.get_by_label("Passphrase").fill("open sesame"); s.get_by_label("Name").fill("Rosa"); s.get_by_role("button", name="Continue").click()
+    expect(s.get_by_text("No admin by that name")).to_be_visible()
+    s.get_by_label("Name").fill("dov"); s.get_by_role("button", name="Continue").click()
+    expect(s.get_by_role("heading", level=1)).to_contain_text("Dov"); pin(s, "6172"); pin(s, "6172")
+    expect(s.get_by_role("navigation")).to_be_visible(); expect(s.get_by_role("heading", level=1)).to_contain_text("Dov")
+    a.reload(); expect(a.get_by_role("navigation")).to_have_count(0)
+    ok("an admin who lost their link gets back in with their name and the passphrase, chooses a new PIN, and their old phone is signed out")
+
     assert not errors, errors
     browser.close()
 print(f"\n{len(steps)} checks passed in the browser")
