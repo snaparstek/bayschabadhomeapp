@@ -100,6 +100,22 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Water the plants", exact=True).click(); expect(a.get_by_label("Every")).to_have_value("3")
     a.get_by_role("dialog").get_by_role("button", name="Switch off", exact=True).click(); a.get_by_role("dialog").get_by_role("button", name="Save").click()
     ok("a task can have a custom time frame, and the how-long choices show their times")
+    say = a.locator("#say-task"); expect(say).to_have_text("Say a task"); say.click()
+    expect(say).to_have_text("Stop recording"); a.wait_for_timeout(1200); shot(a, "13c-saying"); say.click()
+    expect(a.get_by_role("heading", name="To confirm")).to_be_visible(); shot(a, "13d-confirm")
+    card = a.locator("section.attention"); expect(card.get_by_text("test words")).to_be_visible(); expect(card.get_by_text("Dov · Every week · Short · Cleaning")).to_be_visible()
+    card.get_by_role("button", name="Change").click(); expect(a.get_by_label("Title in English")).to_have_value("test words")
+    a.get_by_label("Title in English").fill("Dust the shelves"); a.get_by_role("dialog").get_by_role("button", name="Save").click()
+    expect(a.get_by_role("heading", name="To confirm")).to_have_count(0); expect(a.get_by_text("Dov · Every week")).to_be_visible()
+    say.click(); expect(say).to_have_text("Stop recording"); a.wait_for_timeout(1200); say.click()
+    a.locator("section.attention").get_by_role("button", name="Add", exact=True).click()
+    expect(a.get_by_role("heading", name="To confirm")).to_have_count(0); expect(a.get_by_role("main").get_by_text("test words")).to_be_visible()
+    for title in ["Dust the shelves", "test words"]:
+        a.get_by_role("button", name=title, exact=True).click()
+        a.get_by_role("dialog").get_by_role("button", name="Switch off", exact=True).click(); a.get_by_role("dialog").get_by_role("button", name="Save").click()
+        expect(a.get_by_role("dialog")).to_have_count(0)
+    assert sum(1 for r in state()["tasks"][1:] if r[1] in ("Dust the shelves", "test words")) == 2
+    ok("a task said out loud waits under To confirm, and is added as said or after a change")
     expect(a.get_by_text("Rosa · Every day")).to_be_visible(); shot(a, "13-tasks")
     assert a.locator("section.card.blue").count() == 1, "the Bays Chabad card is blue"
     ok("an admin builds the task library; the Bays Chabad card leans blue")

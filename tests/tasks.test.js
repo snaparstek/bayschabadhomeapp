@@ -86,6 +86,50 @@ test('a custom time frame: every N days, weeks or months', () => {
   for (let i = 1; i < months.length; i++) assert.strictEqual(months[i] - months[i - 1], 2);
 });
 
+test('tasks said out loud wait for an admin before they reach anyone\'s day', () => {
+  const said = [
+    { title: 'Wash the sheets', title_es: 'Lavar las sábanas', who: 'helper', area: 'Home', category: 'Cleaning', frequency: 'every 2 weeks', weight: 3 },
+    { title: '=HYPERLINK("x")', who: 'Nobody', area: 'Mars', category: 'Hacking', frequency: 'hourly', weight: 9, extra: 'ignored' },
+    { title: '   ' }, null, 'words'
+  ];
+  const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, understood: said });
+  app.at(MON);
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  const p = app.post({ action: 'addPerson', session: admin.session, name: 'Helper', role: 'member', language: 'es' });
+  const helper = app.post({ action: 'setpin', key: p.key, pin: '7359' });
+  const audio = Buffer.from('sound').toString('base64');
+  assert.strictEqual(app.post({ action: 'sayTask', session: helper.session, audio }).error, 'forbidden', 'admins only');
+  assert.strictEqual(app.post({ action: 'sayTask', session: admin.session }).error, 'no_audio');
+  assert.deepStrictEqual(app.post({ action: 'sayTask', session: admin.session, audio, mime: 'audio/webm' }), { ok: true, added: 2 });
+  const list = app.post({ action: 'tasks', session: admin.session }).tasks;
+  assert.strictEqual(list.length, 2);
+  assert.deepStrictEqual(list.map((t) => [t.titleEn, t.titleEs, t.area, t.category, t.frequency, t.weight, t.owner, t.active, t.pending]), [
+    ['Wash the sheets', 'Lavar las sábanas', 'Home', 'Cleaning', 'every 2 weeks', 3, p.id, false, true],
+    ["'=HYPERLINK(\"x\")", '', 'Home', 'Cleaning', 'weekly', 2, admin.me.id, false, true]     // unknown values fall back; nothing can be read as a formula
+  ]);
+  assert.strictEqual(app.post({ action: 'day', session: helper.session }).tasks.length, 0, 'not on her day yet');
+  assert.strictEqual(app.sheets.Schedule.rows.length, 1);
+  const first = list[0];
+  assert.strictEqual(app.post(Object.assign({ action: 'saveTask', session: admin.session }, first, { active: true })).ok, true);
+  const after = app.post({ action: 'tasks', session: admin.session }).tasks[0];
+  assert.strictEqual(after.active, true); assert.strictEqual(after.pending, false);
+  assert.ok(app.sheets['Voice notes'].rows.some((r) => r[2] === 'quick add'));
+});
+
+test('when the words are not understood, they are kept as one task to fix by hand', () => {
+  for (const understood of ['error', 'not json', []]) {
+    const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, understood, heard: 'buy candles for Shabbos' });
+    const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+    assert.deepStrictEqual(app.post({ action: 'sayTask', session: admin.session, audio: 'AAAA' }), { ok: true, added: 1 });
+    const t = app.post({ action: 'tasks', session: admin.session }).tasks[0];
+    assert.deepStrictEqual([t.titleEn, t.pending, t.owner], ['buy candles for Shabbos', true, admin.me.id]);
+  }
+  const quiet = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, heard: '' });
+  const admin = quiet.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  assert.strictEqual(quiet.post({ action: 'sayTask', session: admin.session, audio: 'AAAA' }).error, 'not_heard');
+  assert.strictEqual(quiet.post({ action: 'tasks', session: admin.session }).tasks.length, 0);
+});
+
 test('tasks saved in the same second never share an id', () => {
   const { app, task, A } = house();
   const real = Math.random;

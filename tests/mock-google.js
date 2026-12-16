@@ -74,6 +74,12 @@ function load(options = {}) {
     UrlFetchApp: {
       fetch(url, o) {
         fetched.push({ url, payload: o && o.payload });
+        if (url.indexOf('chat/completions') > -1) {
+          if (options.understood === 'error') return { getResponseCode: () => 500, getContentText: () => '{}' };
+          const said = JSON.parse(o.payload).messages[1].content;
+          const tasks = options.understood === undefined ? [{ title: said, who: '', area: 'Home', category: 'Cleaning', frequency: 'weekly', weight: 2 }] : options.understood;
+          return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: typeof tasks === 'string' ? tasks : JSON.stringify({ tasks }) } }] }) };
+        }
         if (url.indexOf('openai') > -1) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ text: options.heard === undefined ? 'test words' : options.heard }) };
         return { getResponseCode: () => 200, getContentText: () => '{}' };
       }

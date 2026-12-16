@@ -382,9 +382,31 @@
   }
   function tasksScreen() {
     var parts = [];
+    function openTask(x, confirm) {
+      S.note = ""; S.form = { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date, active: confirm ? true : x.active };
+      S.sheet = { kind: "task" }; render();
+    }
     if (S.library) {
+      var waiting = S.library.tasks.filter(function (x) { return x.pending; });
+      if (waiting.length) parts.push(el("section", { class: "card attention span" },
+        el("div", { class: "card-top" }, el("h2", { text: t("to_confirm") }), el("span", { class: "chip", text: String(waiting.length) })),
+        waiting.map(function (x) {
+          var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
+          function answer(yes) {
+            S.library.tasks = S.library.tasks.filter(function (y) { return y !== x; }); render();
+            api("saveTask", { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date || "", active: yes })
+              .then(function () { loadLibrary(); S.day = null; }).catch(loadLibrary);
+          }
+          return el("div", { class: "row wrap" + (isBlue(x.area) ? " blue" : "") },
+            el("div", { class: "grow" }, el("div", { class: "title", text: title }),
+              el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + " · " + t("w" + x.weight) + " · " + t("cat_" + x.category) })),
+            el("div", { class: "btn-row" },
+              el("button", { class: "btn small-btn", type: "button", text: t("remove"), click: function () { answer(false); } }),
+              el("button", { class: "btn small-btn", type: "button", text: t("change"), click: function () { openTask(x, true); } }),
+              el("button", { class: "btn small-btn main-action", type: "button", text: t("add"), click: function () { answer(true); } })));
+        })));
       var groups = [], byKey = {};
-      S.library.tasks.forEach(function (x) {
+      S.library.tasks.filter(function (x) { return !x.pending; }).forEach(function (x) {
         var key = x.area + "|" + x.category;
         if (!byKey[key]) { byKey[key] = { area: x.area, category: x.category, tasks: [] }; groups.push(byKey[key]); }
         byKey[key].tasks.push(x);
@@ -398,20 +420,21 @@
             return el("div", { class: "row" },
               el("div", { class: "grow" }, el("div", { class: "title", text: title }),
                 el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + (x.active ? "" : " · " + t("off")) })),
-              el("button", { class: "btn small-btn", type: "button", "aria-label": title, click: function () {
-                S.note = ""; S.form = { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date, active: x.active };
-                S.sheet = { kind: "task" }; render();
-              } }, icon(["M5 12h.01", "M12 12h.01", "M19 12h.01"], 22)));
+              el("button", { class: "btn small-btn", type: "button", "aria-label": title, click: function () { openTask(x, false); } }, icon(["M5 12h.01", "M12 12h.01", "M19 12h.01"], 22)));
           })));
       });
     }
     return [
       header(t("house"), t("tasks")),
-      el("main", { class: "main with-nav" }, parts,
-        el("button", { class: "btn main-action wide push-down", type: "button", text: t("add_task"), click: function () {
+      el("main", { class: "main with-nav" },
+        el("div", { class: "btn-row span" },
+        el("button", { id: "say-task", class: "btn say", type: "button", "aria-pressed": "false", click: function () {
+          if (rec.state === "recording") stopRec(); else if (rec.state !== "sending") startRec("task");
+        } }, icon(ICONS.mic, 20), el("span", { text: t("say_task") })),
+        el("button", { class: "btn main-action", type: "button", text: t("add_task"), click: function () {
           S.note = ""; S.form = { area: "Home", category: "Cleaning", owner: S.me.id, frequency: "weekly", weight: 2, active: true };
           S.sheet = { kind: "task" }; render();
-        } }))
+        } })), parts)
     ];
   }
 
@@ -648,7 +671,7 @@
   }
 
   // ---- the round feedback button (admins): keeps recording while the person moves around the app
-  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null };
+  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback" };   // purpose: feedback about the app, or a task said out loud
   function pickType() {
     var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
     for (var i = 0; i < types.length; i++) if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
@@ -660,7 +683,9 @@
     var on = rec.state === "recording";
     rec.fab.setAttribute("aria-pressed", String(on));
     rec.fab.setAttribute("aria-label", t(on ? "stop" : "record"));
-    var label = { recording: t("recording") + " " + fmt(Math.floor((Date.now() - rec.startedAt) / 1000)), sending: t("sending"), sent: t("sent"), failed: t("not_sent"), blocked: t("mic_blocked") }[rec.state];
+    var label = { recording: t("recording") + " " + fmt(Math.floor((Date.now() - rec.startedAt) / 1000)), sending: t("sending"), sent: t("sent"), failed: t("not_sent"), blocked: t("mic_blocked"), unheard: t("no_words") }[rec.state];
+    var say = document.getElementById("say-task");
+    if (say) { say.setAttribute("aria-pressed", String(on && rec.purpose === "task")); say.lastChild.textContent = t(on && rec.purpose === "task" ? "stop" : "say_task"); }
     rec.pill.hidden = !label;
     rec.pill.disabled = rec.state !== "failed";
     rec.pill.textContent = "";
@@ -669,10 +694,11 @@
   }
   function setRec(state) {
     rec.state = state; clearTimeout(rec.hide);
-    if (state === "sent" || state === "blocked") rec.hide = setTimeout(function () { rec.state = "idle"; paintRec(); }, 4000);
+    if (state === "sent" || state === "blocked" || state === "unheard") rec.hide = setTimeout(function () { rec.state = "idle"; paintRec(); }, 4000);
     paintRec();
   }
-  function startRec() {
+  function startRec(purpose) {
+    rec.purpose = purpose === "task" ? "task" : "feedback";
     if (!navigator.mediaDevices || !window.MediaRecorder) return setRec("blocked");
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       rec.stream = stream; rec.chunks = [];
@@ -698,8 +724,13 @@
     setRec("sending");
     var reader = new FileReader();
     reader.onloadend = function () {
-      api("feedback", { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1] })
-        .then(function (j) { if (j.ok) { rec.blob = null; setRec("sent"); } else setRec("failed"); })
+      var task = rec.purpose === "task";
+      api(task ? "sayTask" : "feedback", { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1] })
+        .then(function (j) {
+          if (j.ok) { rec.blob = null; setRec("sent"); if (task) loadLibrary(); }
+          else if (j.error === "not_heard") { rec.blob = null; setRec("unheard"); }
+          else setRec("failed");
+        })
         .catch(function () { setRec("failed"); });
     };
     reader.readAsDataURL(rec.blob);
