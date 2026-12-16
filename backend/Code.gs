@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '11';
+var BUILD = '12';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -632,7 +632,8 @@ function schedule_() {
     list.push({
       row: r + 1, id: id, task: String(v[t.col['task id']] || '').trim(), date: cellDate_(v[t.col.date]), week: cellDate_(v[t.col.week]),
       owner: String(v[t.col.owner] || '').trim(), original: String(v[t.col['original owner']] || '').trim(),
-      status: String(v[t.col.status] || '').trim().toLowerCase(), decision: String(v[t.col['not-done decision']] || '').trim()
+      status: String(v[t.col.status] || '').trim().toLowerCase(), decision: String(v[t.col['not-done decision']] || '').trim(),
+      doneOn: String(v[t.col['done at']] instanceof Date ? Utilities.formatDate(v[t.col['done at']], SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : v[t.col['done at']] || '').slice(0, 10)
     });
   }
   return { t: t, list: list };
@@ -733,6 +734,12 @@ function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
   });
 }
 
+/**
+ * Routines and tasks (owner, December 16, 2026). A routine repeats and is placed on days. A task is done once.
+ * A task with no date is a list item: it stays on its person's list until it is ticked, belongs to no day, and nobody is asked about it.
+ */
+function isListItem_(t) { return !!t && t.frequency === 'one-time' && !t.date; }
+
 /** Reads everything about tasks, turns open rows of earlier days into "not done", and lays out this week and next. */
 function plan_() {
   var today = today_();
@@ -742,9 +749,10 @@ function plan_() {
   tk.list.forEach(function (t) { byTask[t.id] = t; weightOf[t.id] = t.weight; });
   sc.list.forEach(function (r) {
     if (r.status !== 'open' || !r.date || r.date >= today) return;
+    var t = byTask[r.task];
+    if (t && t.active && isListItem_(t)) return;               // a list item simply stays on the list
     r.status = 'not done';
     setCell_(sc.t, r.row, 'status', 'not done');
-    var t = byTask[r.task];
     if (!t || t.frequency === 'daily' || !t.active) {          // a daily task simply comes again; nobody is asked about it
       r.decision = 'comes again';
       setCell_(sc.t, r.row, 'not-done decision', 'comes again');
@@ -772,6 +780,7 @@ function taskView_(plan, r, language) {
   var t = plan.byTask[r.task] || {};
   return {
     id: r.id, date: r.date, status: r.status, area: t.area || '', category: t.category || '',
+    kind: t.frequency === 'one-time' ? 'task' : 'routine', list: isListItem_(t),
     title: (language === 'es' && t.titleEs) ? t.titleEs : (t.titleEn || t.titleEs || ''),
     sent: !!r.original && r.original !== r.owner
   };
@@ -786,7 +795,12 @@ function day_(c) {
     out.days.push({ date: d, off: dayOff_(d) });
   }
   plan.sc.list.forEach(function (r) {
-    if (r.owner === c.me.id && r.week === plan.week && r.status !== 'moved') out.tasks.push(taskView_(plan, r, c.me.language));
+    if (r.owner !== c.me.id || r.status === 'moved') return;
+    var t = plan.byTask[r.task];
+    if (t && t.active && isListItem_(t)) {
+      // a list item shows while it is open, and for the rest of the week it was ticked in
+      if (r.status === 'open' || (r.status === 'done' && r.doneOn >= plan.week)) out.tasks.push(taskView_(plan, r, c.me.language));
+    } else if (r.week === plan.week) out.tasks.push(taskView_(plan, r, c.me.language));
   });
   if (c.me.role === 'admin') {
     out.people = Object.keys(plan.activePeople).map(function (id) { return { id: id, name: plan.names[id] }; });
@@ -827,7 +841,7 @@ function done_(c) {
     setCell_(plan.sc.t, r.row, 'done at', stamp_());
     setCell_(plan.sc.t, r.row, 'done by', c.me.id);
   } else if (!want && r.status === 'done') {
-    setCell_(plan.sc.t, r.row, 'status', r.date < plan.today ? 'not done' : 'open');
+    setCell_(plan.sc.t, r.row, 'status', r.date < plan.today && !isListItem_(plan.byTask[r.task]) ? 'not done' : 'open');
     setCell_(plan.sc.t, r.row, 'done at', '');
     setCell_(plan.sc.t, r.row, 'done by', '');
   } else return fail_('not_now');
@@ -1010,8 +1024,9 @@ function understand_(text, people) {
     'Reply with JSON only: {"tasks":[{"title":"","title_es":"","who":"","area":"","category":"","frequency":"","weight":2,"date":""}]}. ' +
     'title: short, in English, starting with a verb. title_es: the same in Spanish. ' +
     'who: one of ' + JSON.stringify(people.map(function (p) { return p.name; })) + ', or "" if nobody was named. ' +
-    'area: one of ' + JSON.stringify(AREAS) + '. category: one of ' + JSON.stringify(CATEGORIES) + '. ' +
-    'frequency: one of ' + JSON.stringify(FREQUENCIES) + ', or "every N days", "every N weeks", "every N months" with N from 2 up. If none was said, "weekly". ' +
+    'category: one of ' + JSON.stringify(CATEGORIES) + '. area: one of ' + JSON.stringify(AREAS) + '; Cleaning, Organization, Maintenance, Fixing and Upgrade are usually Home, Menu, Shopping, Appointment and Gift are usually Family, Guests and Event are usually Bays Chabad. ' +
+    'A routine repeats; something to do once (most fixes, upgrades and purchases) is "one-time". ' +
+    'frequency: one of ' + JSON.stringify(FREQUENCIES) + ', or "every N days", "every N weeks", "every N months" with N from 2 up. If none was said: "one-time" for something done once, else "weekly". ' +
     'weight: 1 for about 10 minutes, 2 for 20, 3 for 45, 4 for an hour and a half, 5 for three hours or more. If no time was said, your best estimate. ' +
     'date: for a one-time task with a date, YYYY-MM-DD, else "". Today is ' + today_() + '. One entry per separate task.';
   try {

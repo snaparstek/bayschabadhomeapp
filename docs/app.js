@@ -25,6 +25,7 @@
     tab: "day", span: "today",
     people: null, sheet: null,
     form: {},
+    kind: "routine",  // which half of the task library is showing: routines or tasks
     day: null,        // what the back end says about my week: today, days, tasks, and for an admin people and notDone
     library: null     // the task library, admins only
   };
@@ -318,37 +319,49 @@
     });
     return card;
   }
-  function todayCards() {
-    var mine = S.day.tasks.filter(function (x) { return x.date === S.day.today; });
-    if (!mine.length) return [el("section", { class: "card" }, el("div", { class: "card-top" }, el("h2", { text: t("today") }), el("span", { class: "chip", text: "0" })), el("div", { class: "row quiet", text: t("nothing") }))];
-    var done = mine.filter(function (x) { return x.status === "done"; }).length;
-    var parts = [el("div", { class: "progress span" },
-      el("div", { class: "small strong", text: t("done_of", { a: done, b: mine.length }) }),
-      el("div", { class: "bar" }, el("div", { class: "bar-in", "data-width": String(Math.round(done / mine.length * 100)) })))];
+  function byCategory(list) {
     var groups = [], byKey = {};
-    mine.forEach(function (x) {
+    list.forEach(function (x) {
       var key = x.area + "|" + x.category;
       if (!byKey[key]) { byKey[key] = { area: x.area, category: x.category, tasks: [] }; groups.push(byKey[key]); }
       byKey[key].tasks.push(x);
     });
-    groups.sort(function (g, h) { return (isBlue(g.area) ? 1 : 0) - (isBlue(h.area) ? 1 : 0); });
-    groups.forEach(function (g) {
+    groups.sort(function (g, h) { return (AREAS.indexOf(g.area) - AREAS.indexOf(h.area)) || (CATEGORIES.indexOf(g.category) - CATEGORIES.indexOf(h.category)); });
+    return groups.map(function (g) {
       var n = g.tasks.filter(function (x) { return x.status === "done"; }).length;
-      parts.push(el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
+      return el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
         el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: n + " / " + g.tasks.length })),
-        g.tasks.map(function (x) { return taskRow(x, false); })));
+        g.tasks.map(function (x) { return taskRow(x, false); }));
     });
+  }
+  function sectionHead(key) { return el("h2", { class: "section-head span", text: t(key) }); }
+  // Routines repeat and belong to a day. Tasks are done once: those with no date stay on the list until ticked.
+  function todayCards() {
+    var dated = S.day.tasks.filter(function (x) { return !x.list && x.date === S.day.today; });
+    var routines = dated.filter(function (x) { return x.kind !== "task"; });
+    var tasks = dated.filter(function (x) { return x.kind === "task"; }).concat(S.day.tasks.filter(function (x) { return x.list; }));
+    if (!routines.length && !tasks.length) return [el("section", { class: "card" }, el("div", { class: "card-top" }, el("h2", { text: t("today") }), el("span", { class: "chip", text: "0" })), el("div", { class: "row quiet", text: t("nothing") }))];
+    var parts = [];
+    if (dated.length) {
+      var done = dated.filter(function (x) { return x.status === "done"; }).length;
+      parts.push(el("div", { class: "progress span" },
+        el("div", { class: "small strong", text: t("done_of", { a: done, b: dated.length }) }),
+        el("div", { class: "bar" }, el("div", { class: "bar-in", "data-width": String(Math.round(done / dated.length * 100)) }))));
+    }
+    if (routines.length) parts.push(sectionHead("routines"), byCategory(routines));
+    if (tasks.length) parts.push(sectionHead("tasks"), byCategory(tasks));
     return parts;
   }
   function weekCards() {
-    return S.day.days.map(function (d) {
-      var mine = S.day.tasks.filter(function (x) { return x.date === d.date; });
+    var list = S.day.tasks.filter(function (x) { return x.list; });
+    return [S.day.days.map(function (d) {
+      var mine = S.day.tasks.filter(function (x) { return !x.list && x.date === d.date; });
       var today = d.date === S.day.today;
       return el("section", { class: "card" + (today ? " is-today" : "") },
         el("div", { class: "card-top" }, el("h2", { text: niceDate(d.date, { weekday: "long", day: "numeric" }) }),
           d.off ? el("span", { class: "tag", text: t(d.off) }) : el("span", { class: "chip", text: String(mine.length) })),
         mine.map(function (x) { return taskRow(x, true); }));
-    });
+    }), list.length ? [sectionHead("tasks"), byCategory(list)] : null];
   }
   function dayScreen() {
     var date = S.day ? niceDate(S.day.today, { weekday: "long", month: "long", day: "numeric" }) : "";
@@ -366,7 +379,10 @@
   var AREAS = ["Home", "Family", "Bays Chabad"];
   var CATEGORIES = ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade", "Appointment", "Gift", "Event", "Guests", "Menu", "Shopping"];
   var FREQUENCIES = ["daily", "weekly", "monthly", "quarterly", "yearly", "one-time"];
-  var AREA_OF = { Appointment: "Family", Gift: "Family", Event: "Bays Chabad", Guests: "Bays Chabad" };
+  // Categories sit in groups: each belongs to an area (owner, December 16, 2026). The area can still be changed on a task.
+  var GROUPS = { "Home": ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade"], "Family": ["Menu", "Shopping", "Appointment", "Gift"], "Bays Chabad": ["Guests", "Event"] };
+  var AREA_OF = {};
+  Object.keys(GROUPS).forEach(function (area) { GROUPS[area].forEach(function (c) { AREA_OF[c] = area; }); });
   var CUSTOM = /^every (\d{1,2}) (days|weeks|months)$/;
   function freqText(f) {
     var m = CUSTOM.exec(f || "");
@@ -405,21 +421,23 @@
               el("button", { class: "btn small-btn", type: "button", text: t("change"), click: function () { openTask(x, true); } }),
               el("button", { class: "btn small-btn main-action", type: "button", text: t("add"), click: function () { answer(true); } })));
         })));
-      var groups = [], byKey = {};
-      S.library.tasks.filter(function (x) { return !x.pending; }).forEach(function (x) {
+      var groups = [], byKey = {}, lastArea = "";
+      S.library.tasks.filter(function (x) { return !x.pending && (x.frequency === "one-time") === (S.kind === "task"); }).forEach(function (x) {
         var key = x.area + "|" + x.category;
         if (!byKey[key]) { byKey[key] = { area: x.area, category: x.category, tasks: [] }; groups.push(byKey[key]); }
         byKey[key].tasks.push(x);
       });
       groups.sort(function (g, h) { return (AREAS.indexOf(g.area) - AREAS.indexOf(h.area)) || (CATEGORIES.indexOf(g.category) - CATEGORIES.indexOf(h.category)); });
       groups.forEach(function (g) {
+        if (g.area !== lastArea) { lastArea = g.area; parts.push(el("h2", { class: "section-head span" + (isBlue(g.area) ? " blue" : ""), text: t("area_" + g.area) })); }
         parts.push(el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
-          el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: t("area_" + g.area) })),
+          el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: String(g.tasks.length) })),
           g.tasks.map(function (x) {
             var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
+            var when = x.frequency === "one-time" ? (x.date ? niceDate(x.date, { month: "short", day: "numeric" }) : "") : freqText(x.frequency);
             return el("div", { class: "row" },
               el("div", { class: "grow" }, el("div", { class: "title", text: title }),
-                el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + (x.active ? "" : " · " + t("off")) })),
+                el("div", { class: "small quiet", text: personName(x.owner) + (when ? " · " + when : "") + (x.active ? "" : " · " + t("off")) })),
               el("button", { class: "btn small-btn", type: "button", "aria-label": title, click: function () { openTask(x, false); } }, icon(["M5 12h.01", "M12 12h.01", "M19 12h.01"], 22)));
           })));
       });
@@ -432,9 +450,14 @@
           if (rec.state === "recording") stopRec(); else if (rec.state !== "sending") startRec("task");
         } }, icon(ICONS.mic, 20), el("span", { text: t("say_task") })),
         el("button", { class: "btn main-action", type: "button", text: t("add_task"), click: function () {
-          S.note = ""; S.form = { area: "Home", category: "Cleaning", owner: S.me.id, frequency: "weekly", weight: 2, active: true };
+          S.note = ""; S.form = S.kind === "task" ? { area: "Home", category: "Fixing", owner: S.me.id, frequency: "one-time", weight: 2, active: true }
+            : { area: "Home", category: "Cleaning", owner: S.me.id, frequency: "weekly", weight: 2, active: true };
           S.sheet = { kind: "task" }; render();
-        } })), parts)
+        } })),
+        el("div", { class: "seg" },
+          el("button", { type: "button", "aria-pressed": String(S.kind !== "task"), text: t("routines"), click: function () { S.kind = "routine"; render(); } }),
+          el("button", { type: "button", "aria-pressed": String(S.kind === "task"), text: t("tasks"), click: function () { S.kind = "task"; render(); } })),
+        parts)
     ];
   }
 
@@ -576,6 +599,7 @@
     if (sh.kind === "task") {
       var tf = S.form;
       var own = CUSTOM.exec(tf.frequency || "");
+      var once = tf.frequency === "one-time";
       var people = ((S.library && S.library.people) || (S.day && S.day.people) || []).map(function (x) { return [x.id, x.name]; });
       var field = function (id, key, label) {
         return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: "120", autocomplete: "off", value: tf[key] || "", input: function (e) { tf[key] = e.target.value; } })];
@@ -584,15 +608,20 @@
         el("h2", { text: t(tf.id ? "tasks" : "add_task") }),
         field("task-en", "titleEn", t("title_en")),
         field("task-es", "titleEs", t("title_es")),
-        el("label", { text: t("category") }),
-        pills(CATEGORIES.map(function (c) { return [c, t("cat_" + c)]; }), tf.category, function (v) { tf.category = v; tf.area = AREA_OF[v] || (tf.area === "Bays Chabad" || tf.area === "Family" ? "Home" : tf.area); render(); }),
+        el("div", { class: "seg" },
+          el("button", { type: "button", "aria-pressed": String(!once), text: t("routine"), click: function () { if (once) { tf.frequency = "weekly"; tf.date = ""; render(); } } }),
+          el("button", { type: "button", "aria-pressed": String(once), text: t("task_one"), click: function () { if (!once) { tf.frequency = "one-time"; render(); } } })),
+        AREAS.map(function (area) {
+          return [el("label", { text: t("area_" + area) }),
+            pills(GROUPS[area].map(function (c) { return [c, t("cat_" + c)]; }), tf.category, function (v) { tf.category = v; tf.area = area; render(); })];
+        }),
         el("label", { text: t("area") }),
         pills(AREAS.map(function (a) { return [a, t("area_" + a)]; }), tf.area, function (v) { tf.area = v; render(); }),
         el("label", { text: t("who") }),
         pills(people, tf.owner, function (v) { tf.owner = v; render(); }),
-        el("label", { text: t("how_often") }),
-        pills(FREQUENCIES.map(function (f) { return [f, t("freq_" + f)]; }).concat([["custom", t("custom")]]), own ? "custom" : tf.frequency, function (v) {
-          tf.frequency = v === "custom" ? "every 2 weeks" : v; if (v !== "one-time") tf.date = ""; render();
+        once ? null : el("label", { text: t("how_often") }),
+        once ? null : pills(FREQUENCIES.filter(function (f) { return f !== "one-time"; }).map(function (f) { return [f, t("freq_" + f)]; }).concat([["custom", t("custom")]]), own ? "custom" : tf.frequency, function (v) {
+          tf.frequency = v === "custom" ? "every 2 weeks" : v; render();
         }),
         own ? el("div", { class: "every" },
           el("label", { for: "task-every", text: t("every") }),
@@ -621,6 +650,7 @@
               .then(function (j) {
                 S.busy = false;
                 if (!j.ok) { S.note = errorText(j); return render(); }
+                S.kind = tf.frequency === "one-time" ? "task" : "routine";
                 S.sheet = null; S.form = {}; render(); loadLibrary(); S.day = null;
               }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
           } }))

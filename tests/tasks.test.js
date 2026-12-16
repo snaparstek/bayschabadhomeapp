@@ -130,6 +130,31 @@ test('when the words are not understood, they are kept as one task to fix by han
   assert.strictEqual(quiet.post({ action: 'tasks', session: admin.session }).tasks.length, 0);
 });
 
+test('a task with no date stays on the list until it is ticked; nobody is asked about it', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  task(H, { titleEn: 'Fix the gate', frequency: 'one-time', category: 'Fixing' });
+  task(H, { titleEn: 'Sweep', frequency: 'daily' });
+  task(H, { titleEn: 'Call the roofer', frequency: 'one-time', date: '2026-12-15' });
+  let mine = day(helper).tasks;
+  const kinds = Object.fromEntries(mine.filter((t) => t.date === '2026-12-14' || t.list || t.title === 'Call the roofer').map((t) => [t.title, [t.kind, t.list]]));
+  assert.deepStrictEqual(kinds, { 'Fix the gate': ['task', true], 'Sweep': ['routine', false], 'Call the roofer': ['task', false] });
+  assert.ok(!('frequency' in mine[0]) && !('weight' in mine[0]));
+  app.later(20 * DAY);                                         // three weeks on, never ticked
+  mine = day(helper).tasks;
+  const gate = mine.filter((t) => t.title === 'Fix the gate');
+  assert.strictEqual(gate.length, 1, 'still there, once'); assert.strictEqual(gate[0].status, 'open');
+  const asked = day(admin).notDone.map((t) => t.title);
+  assert.deepStrictEqual(asked, ['Call the roofer'], 'the dated task is asked about; the list item and the routine are not');
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: gate[0].id, done: true }).ok, true);
+  assert.strictEqual(day(helper).tasks.filter((t) => t.title === 'Fix the gate')[0].status, 'done', 'shown as done for the rest of that week');
+  assert.strictEqual(app.post({ action: 'done', session: helper.session, id: gate[0].id, done: false }).ok, true);
+  assert.strictEqual(day(helper).tasks.filter((t) => t.title === 'Fix the gate')[0].status, 'open', 'unticked: back on the list, not "not done"');
+  app.post({ action: 'done', session: helper.session, id: gate[0].id, done: true });
+  app.later(8 * DAY);
+  assert.strictEqual(day(helper).tasks.filter((t) => t.title === 'Fix the gate').length, 0, 'gone the week after');
+  assert.strictEqual(app.sheets.Schedule.rows.slice(1).filter((r) => String(r[1]) && app.sheets.Tasks.rows.some((t) => t[0] === r[1] && t[1] === 'Fix the gate')).length, 1, 'never laid out twice');
+});
+
 test('tasks saved in the same second never share an id', () => {
   const { app, task, A } = house();
   const real = Math.random;
@@ -147,7 +172,7 @@ test('a person sees only their own tasks, and nothing about how often or how hea
   const hers = day(helper);
   assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
   assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
-  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'sent', 'status', 'title']);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'sent', 'status', 'title']);
   assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
 });
 
