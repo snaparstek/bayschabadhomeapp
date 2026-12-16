@@ -286,6 +286,17 @@
     var text = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).toLocaleDateString(S.lang === "es" ? "es" : "en-US", Object.assign({ timeZone: "UTC" }, opts));
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
+  // The Hebrew date beside the English one, as "6 Teves" (owner, December 16, 2026). The day is the one that began the evening before.
+  var HEB = { Tishri: "Tishrei", Heshvan: "Cheshvan", Tevet: "Teves", Nisan: "Nissan", Tamuz: "Tammuz" };
+  function hebDate(iso) {
+    try {
+      var p = iso.split("-"), day = "", month = "";
+      new Intl.DateTimeFormat("en-u-ca-hebrew", { day: "numeric", month: "long", timeZone: "UTC" }).formatToParts(new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])))
+        .forEach(function (x) { if (x.type === "day") day = x.value; if (x.type === "month") month = x.value; });
+      return day && month && !/^\d+$/.test(month) ? day + " " + (HEB[month] || month) : "";
+    } catch (e) { return ""; }
+  }
+  function withHeb(text, iso) { var h = hebDate(iso); return h ? text + " · " + h : text; }
   function checkCircle(done) {
     return el("span", { class: "circle" + (done ? " on" : "") }, done ? icon(["M5 12l4 4 10-10"], 14) : null);
   }
@@ -312,7 +323,7 @@
         api("decide", { id: item.id, choice: choice }).then(loadDay).catch(loadDay);
       }
       card.appendChild(el("div", { class: "row wrap" + (isBlue(item.area) ? " blue" : "") },
-        el("div", { class: "grow" }, el("div", { class: "title", text: item.title }), el("div", { class: "small quiet", text: item.who + " · " + niceDate(item.date, { weekday: "long" }) })),
+        el("div", { class: "grow" }, el("div", { class: "title", text: item.title }), el("div", { class: "small quiet", text: item.who + " · " + withHeb(niceDate(item.date, { weekday: "long" }), item.date) })),
         el("div", { class: "btn-row" },
           el("button", { class: "btn small-btn" + (item.suggest === "tomorrow" ? " main-action" : ""), type: "button", text: t("tomorrow"), click: function () { choose("tomorrow"); } }),
           el("button", { class: "btn small-btn" + (item.suggest === "week" ? " main-action" : ""), type: "button", text: t("next_week"), click: function () { choose("week"); } }))));
@@ -358,13 +369,13 @@
       var mine = S.day.tasks.filter(function (x) { return !x.list && x.date === d.date; });
       var today = d.date === S.day.today;
       return el("section", { class: "card" + (today ? " is-today" : "") },
-        el("div", { class: "card-top" }, el("h2", { text: niceDate(d.date, { weekday: "long", day: "numeric" }) }),
+        el("div", { class: "card-top" }, el("h2", null, niceDate(d.date, { weekday: "long", day: "numeric" }), el("span", { class: "heb", text: hebDate(d.date) })),
           d.off ? el("span", { class: "tag", text: t(d.off) }) : el("span", { class: "chip", text: String(mine.length) })),
         mine.map(function (x) { return taskRow(x, true); }));
     }), list.length ? [sectionHead("tasks"), byCategory(list)] : null];
   }
   function dayScreen() {
-    var date = S.day ? niceDate(S.day.today, { weekday: "long", month: "long", day: "numeric" }) : "";
+    var date = S.day ? withHeb(niceDate(S.day.today, { weekday: "long", month: "long", day: "numeric" }), S.day.today) : "";
     function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(S.span === id), text: label, click: function () { S.span = id; render(); } }); }
     return [
       header(date, greeting(), true),
@@ -434,7 +445,7 @@
           el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: String(g.tasks.length) })),
           g.tasks.map(function (x) {
             var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
-            var when = x.frequency === "one-time" ? (x.date ? niceDate(x.date, { month: "short", day: "numeric" }) : "") : freqText(x.frequency);
+            var when = x.frequency === "one-time" ? (x.date ? withHeb(niceDate(x.date, { month: "short", day: "numeric" }), x.date) : "") : freqText(x.frequency);
             return el("div", { class: "row" },
               el("div", { class: "grow" }, el("div", { class: "title", text: title }),
                 el("div", { class: "small quiet", text: personName(x.owner) + (when ? " · " + when : "") + (x.active ? "" : " · " + t("off")) })),
@@ -633,7 +644,8 @@
             var now = CUSTOM.exec(tf.frequency);
             tf.frequency = "every " + Math.min(+now[1], { days: 30, weeks: 52, months: 24 }[u]) + " " + u; render();
           })) : null,
-        tf.frequency === "one-time" ? [el("label", { for: "task-date", text: t("on_date") }), el("input", { id: "task-date", type: "date", value: tf.date || "", input: function (e) { tf.date = e.target.value; } })] : null,
+        tf.frequency === "one-time" ? [el("label", { for: "task-date", text: t("on_date") }), el("input", { id: "task-date", type: "date", value: tf.date || "", input: function (e) { tf.date = e.target.value; var h = document.getElementById("task-heb"); if (h) h.textContent = /^\d{4}-\d\d-\d\d$/.test(tf.date) ? hebDate(tf.date) : ""; } }),
+          el("div", { id: "task-heb", class: "small quiet", text: tf.date ? hebDate(tf.date) : "" })] : null,
         el("label", { text: t("how_long") }),
         el("div", { class: "pills two-line" }, [1, 2, 3, 4, 5].map(function (w) {
           return el("button", { type: "button", "aria-pressed": String(tf.weight === w), click: function () { tf.weight = w; render(); } },

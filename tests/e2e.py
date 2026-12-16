@@ -93,7 +93,7 @@ with sync_playwright() as p:
     add_task("Sweep the porch", "Barrer el porche", "Cleaning", "Rosa", "Every day")
     add_task("Call 2 Shabbos guests", "", "Guests", "Dov", "Every day")
     add_task("Return the library books", "Devolver los libros", "Organization", "Rosa", "Once", "2026-12-14")
-    expect(a.get_by_text("Rosa · Dec 14")).to_be_visible()
+    expect(a.get_by_text("Rosa · Dec 14 · 4 Teves")).to_be_visible()
     add_task("Fix the gate", "", "Fixing", "Dov", "Once"); shot(a, "13e-task-list")
     expect(a.get_by_role("main").get_by_text("Sweep the porch")).to_have_count(0)
     a.get_by_role("main").get_by_role("button", name="Routines", exact=True).click()
@@ -137,6 +137,8 @@ with sync_playwright() as p:
     ok("an admin's day shows cards by category; marking done is kept")
     a.get_by_role("button", name="This week").click()
     expect(a.get_by_text("Shabbos", exact=True)).to_be_visible(); shot(a, "15-week")
+    expect(a.get_by_role("heading", name="14 Monday")).to_contain_text("4 Teves"); expect(a.get_by_text("Monday, December 14 · 4 Teves")).to_be_visible()
+    ok("Hebrew dates show beside the English ones")
     a.get_by_role("button", name="Today", exact=True).click()
 
     m.reload(); expect(m.get_by_text("Barrer el porche")).to_be_visible(); expect(m.get_by_text("Devolver los libros")).to_be_visible()
