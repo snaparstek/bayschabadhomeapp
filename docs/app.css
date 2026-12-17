@@ -1,7 +1,7 @@
 /* Bays Chabad Home: the Garden look. Green is Home and Family; blue (Bays Chabad) and purple (children) come with their screens. */
 :root {
-  --ink: #2B3118; --muted: #4E5638; --accent: #5C6B2A; --line: #DDE3C8; --mid: #B3BE8E;
-  --chip: #EEF1E0; --tint: #E3E8CF; --rule: #F1F3E8; --trace: #FAFBF4;   /* olive green (owner, December 16, 2026; it replaced hunter green) */
+  --ink: #1C3B36; --muted: #245651; --accent: #2F7B76; --line: #D1E2E1; --mid: #97BDBA;
+  --chip: #E8F0F0; --tint: #DAE7E6; --rule: #F0F6F5; --trace: #F8FAFA;   /* Eucalyptus, a blue-green (chosen by the owner from five greens, December 16, 2026) */
   --tag: #FBF1CF; --tag-ink: #5C4500;
   --serif: Lora, Georgia, serif; --sans: Nunito, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -84,7 +84,7 @@ input[type="text"], input[type="password"] { width: 100%; height: 48px; border-r
 .rec-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #E6C65A; }
 
 /* a panel that slides over the screen */
-.veil { position: fixed; inset: 0; background: rgba(43, 49, 24, .28); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
+.veil { position: fixed; inset: 0; background: rgba(28, 59, 54, .28); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
 .sheet { width: 100%; max-width: 430px; background: #FFFFFF; border-radius: 24px 24px 0 0; padding: 18px 20px max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; max-height: 92vh; overflow: auto; }
 .sheet h2 { font-size: 22px; }
 .sheet { position: relative; }
