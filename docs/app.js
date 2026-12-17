@@ -168,7 +168,17 @@
     return el("div", { class: "door" },
       el("h1", { text: t("app") }),
       el("div", { class: "tag", text: t(S.note === "link_off" || S.note === "old_script" ? S.note : "private_link") }),
-      S.note === "old_script" ? null : el("button", { class: "link-btn push-down", type: "button", text: t("lost_link"), click: function () { S.form = {}; S.note = ""; show("lost"); } }),
+      // The app added to a phone's home screen keeps its own sign-in, apart from the browser's: a private link is pasted in here.
+      S.note === "old_script" ? null : el("form", { class: "paste", submit: function (e) {
+        e.preventDefault();
+        var m = /#k=([0-9a-f]{64})/.exec(document.getElementById("paste-link").value || "");
+        if (!m) { S.note = "link_off"; return show("closed"); }
+        store.set("key", m[1]); store.del("session"); S.note = ""; show("loading"); start();
+      } },
+        el("label", { for: "paste-link", text: t("paste_link") }),
+        el("input", { id: "paste-link", type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false" }),
+        el("button", { class: "btn main-action wide", type: "submit", text: t("continue") })),
+      S.note === "old_script" ? null : el("button", { class: "link-btn", type: "button", text: t("lost_link"), click: function () { S.form = {}; S.note = ""; show("lost"); } }),
       langToggle());
   }
   // An admin who has lost their link gets a fresh one with their name and the passphrase, then chooses a PIN.

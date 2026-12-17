@@ -218,6 +218,14 @@ with sync_playwright() as p:
     s.goto(BASE + "#k=" + "ab" * 32); expect(s.get_by_text("This link no longer works")).to_be_visible()
     ok("with no link, or a made-up one, the app stays closed")
 
+    # --- the app on a phone's home screen has its own sign-in: a link can be pasted in
+    h = new_phone(); h.goto(BASE); h.get_by_label("Paste your private link").fill("not a link"); h.get_by_role("button", name="Continue").click()
+    expect(h.get_by_text("This link no longer works")).to_be_visible()
+    h.get_by_label("Paste your private link").fill("  " + BASE + "#k=" + a.evaluate("localStorage.getItem('bch_key')") + " "); h.get_by_role("button", name="Continue").click(); shot(h, "21-pasted")
+    expect(h.get_by_role("heading", level=1)).to_contain_text("Dov"); assert "#k=" not in h.url
+    assert h.locator('link[rel="manifest"]').count() == 1 and h.locator('link[rel="apple-touch-icon"]').count() == 1
+    ok("a private link pasted on the closed screen opens that person's door; the page can be added to a home screen")
+
     # --- an admin who lost their link
     s.goto(BASE); s.get_by_role("button", name="Lost my link").click(); shot(s, "20-lost")
     s.get_by_label("Name").fill("Dov"); s.get_by_label("Passphrase").fill("wrong"); s.get_by_role("button", name="Continue").click()
