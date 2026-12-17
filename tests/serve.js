@@ -9,7 +9,7 @@ const { load } = require('./mock-google');
 const DOCS = path.join(__dirname, '..', 'docs');
 const FONTS = process.env.BCH_FONTS || '';   // optional folder of @fontsource packages, for computers with no internet
 const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } });
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 http.createServer((req, res) => {   // the back end
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -31,10 +31,12 @@ http.createServer((req, res) => {   // the screens
   if (file === '/fonts.css') {
     const face = (fam, pkg, ws) => ws.map((w) => `@font-face{font-family:'${fam}';font-weight:${w};src:url('/fontfiles/${pkg}/files/${pkg}-latin-${w}-normal.woff2') format('woff2')}`).join('\n');
     res.setHeader('Content-Type', 'text/css');
-    return res.end(face('Lora', 'lora', [500, 600, 700]) + '\n' + face('Nunito', 'nunito', [400, 600, 700, 800]));
+    return res.end(face('Lora', 'lora', [500, 600, 700]) + '\n' + face('Nunito', 'nunito', [400, 600, 700, 800]) +
+      "\n@font-face{font-family:'Lora';font-style:italic;font-weight:500;src:url('/fontfiles/lora/files/lora-latin-500-italic.woff2') format('woff2')}");
   }
   const full = path.join(DOCS, path.normalize(file).replace(/^(\.\.[\/\\])+/, ''));
   if (!full.startsWith(DOCS) || !fs.existsSync(full)) { res.statusCode = 404; return res.end('not found'); }
+  if (path.extname(full) === '.png') { res.setHeader('Content-Type', 'image/png'); return res.end(fs.readFileSync(full)); }   // pictures are sent as they are
   let text = fs.readFileSync(full, 'utf8');
   if (file === '/config.js') text = text.replace(/backendUrl: "[^"]*"/, 'backendUrl: "http://localhost:8791/"');
   if (file === '/index.html') {

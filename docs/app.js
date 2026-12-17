@@ -129,7 +129,16 @@
     S.pin = ""; S.firstPin = ""; S.note = ""; S.form = {}; S.tab = "day"; S.day = null; S.library = null;
     show("home"); loadDay();
   }
-  function show(screen) { S.screen = screen; S.busy = false; render(); }
+  // The opening screen (icon, name, "Building a home for Moshiach") stays up for at least a moment when the app opens.
+  var openedAt = Date.now(), SPLASH_MS = 1200, splashDone = false;
+  function show(screen) {
+    if (!splashDone && S.screen === "loading" && screen !== "loading") {
+      var wait = openedAt + SPLASH_MS - Date.now();
+      if (wait > 0) return setTimeout(function () { show(screen); }, wait);
+    }
+    if (screen !== "loading") splashDone = true;
+    S.screen = screen; S.busy = false; render();
+  }
 
   function start() {
     S.note = ""; S.pin = ""; S.firstPin = "";
@@ -817,7 +826,10 @@
   // ---- drawing
   function render() {
     var parts;
-    if (S.screen === "loading") parts = [el("div", { class: "door" }, el("h1", { text: t("app") }))];
+    if (S.screen === "loading") parts = [el("div", { class: "splash" },
+      el("img", { class: "splash-icon", src: "house-icon-512.png", alt: "" }),
+      el("h1", { text: t("app") }),
+      el("p", { class: "tagline", text: t("tagline") }))];
     else if (S.screen === "closed") parts = [doorClosed()];
     else if (S.screen === "offline") parts = [doorOffline()];
     else if (S.screen === "setup") parts = [doorSetup()];

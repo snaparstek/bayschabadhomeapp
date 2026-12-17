@@ -2,6 +2,7 @@
 window.BCH_TEXT = {
   en: {
     app: "Bays Chabad Home",
+    tagline: "Building a home for Moshiach",
     private_link: "Private link needed",
     link_off: "This link no longer works",
     old_script: "Script not updated yet",
@@ -115,6 +116,7 @@ window.BCH_TEXT = {
   },
   es: {
     app: "Bays Chabad Home",
+    tagline: "Building a home for Moshiach",
     private_link: "Se necesita tu enlace privado",
     link_off: "Este enlace ya no funciona",
     old_script: "Falta actualizar el script",

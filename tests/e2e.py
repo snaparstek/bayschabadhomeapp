@@ -27,6 +27,8 @@ with sync_playwright() as p:
     clock("2026-12-14T15:00:00Z")   # the stand-in house starts on a Monday morning
     # --- the first admin
     a = new_phone(); a.goto(BASE)
+    expect(a.locator("img.splash-icon")).to_be_visible(); expect(a.get_by_text("Building a home for Moshiach")).to_be_visible(); shot(a, "00-opening")
+    ok("the app opens on its icon, its name and Building a home for Moshiach")
     expect(a.get_by_text("First admin")).to_be_visible(); shot(a, "1-setup")
     a.get_by_label("Name").fill("Dov"); a.get_by_label("Passphrase").fill("wrong"); a.get_by_label("PIN, 4 digits").fill("4821")
     a.get_by_role("button", name="Start").click()
