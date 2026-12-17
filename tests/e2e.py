@@ -98,7 +98,11 @@ with sync_playwright() as p:
     expect(a.get_by_role("main").get_by_text("Sweep the porch")).to_have_count(0)
     a.get_by_role("main").get_by_role("button", name="Routines", exact=True).click()
     expect(a.get_by_role("main").get_by_text("Fix the gate")).to_have_count(0)
-    ok("the library keeps routines and tasks apart, each grouped by area")
+    a.get_by_role("button", name="Sweep the porch", exact=True).click(); a.get_by_label("Room").fill("Porch"); a.get_by_role("dialog").get_by_role("button", name="Save").click()
+    expect(a.locator(".room", has_text="Porch")).to_be_visible(); expect(a.locator(".room", has_text="Whole house")).to_be_visible()
+    a.get_by_role("button", name="Add a task").click(); expect(a.get_by_role("dialog").get_by_role("button", name="Porch", exact=True)).to_be_visible()
+    a.get_by_role("button", name="Close", exact=True).first.click()
+    ok("the library keeps routines and tasks apart, each grouped by area; a task can be given a room")
     a.get_by_role("button", name="Add a task").click(); a.get_by_label("Title in English").fill("Water the plants")
     sheet = a.get_by_role("dialog"); sheet.get_by_role("button", name="Custom", exact=True).click()
     a.get_by_label("Every").fill("3"); sheet.get_by_role("button", name="Days", exact=True).click()
@@ -141,7 +145,7 @@ with sync_playwright() as p:
     ok("Hebrew dates show beside the English ones")
     a.get_by_role("button", name="Today", exact=True).click()
 
-    m.reload(); expect(m.get_by_text("Barrer el porche")).to_be_visible(); expect(m.get_by_text("Devolver los libros")).to_be_visible()
+    m.reload(); expect(m.get_by_text("Barrer el porche")).to_be_visible(); expect(m.locator(".room", has_text="Porche")).to_be_visible(); expect(m.get_by_text("Devolver los libros")).to_be_visible()
     assert m.get_by_text("Sacar el reciclaje").count() == 0 and m.get_by_role("button", name="Enviar a otra persona").count() == 0
     ok("the member sees her own tasks in Spanish, and no way to send them")
     a.get_by_role("button", name="Send to someone else: Call 2 Shabbos guests").click()

@@ -155,6 +155,28 @@ test('a task with no date stays on the list until it is ticked; nobody is asked 
   assert.strictEqual(app.sheets.Schedule.rows.slice(1).filter((r) => String(r[1]) && app.sheets.Tasks.rows.some((t) => t[0] === r[1] && t[1] === 'Fix the gate')).length, 1, 'never laid out twice');
 });
 
+test('a task can belong to a room, and each person sees the room', () => {
+  const { app, admin, helper, task, day, A, H } = house();
+  const save = (extra) => app.post(Object.assign({ action: 'saveTask', session: admin.session, titleEn: 'Dust', area: 'Home', category: 'Cleaning', frequency: 'daily', weight: 1, owner: H }, extra));
+  assert.strictEqual(save({ room: '  Living   room ' }).ok, true);
+  assert.strictEqual(save({ titleEn: 'Mop', room: '=1+1' }).ok, true);
+  assert.strictEqual(save({ titleEn: 'Sweep' }).ok, true);
+  const list = app.post({ action: 'tasks', session: admin.session }).tasks;
+  assert.deepStrictEqual(list.map((t) => t.room), ['Living room', "'=1+1", '']);
+  const hers = day(helper).tasks.filter((t) => t.date === '2026-12-14');
+  assert.deepStrictEqual(hers.map((t) => [t.title, t.room]).sort(), [['Dust', 'Living room'], ['Mop', "'=1+1"], ['Sweep', '']]);
+  assert.strictEqual(app.post(Object.assign({ action: 'saveTask', session: admin.session }, list[0], { room: 'Kitchen' })).ok, true);
+  assert.strictEqual(app.post({ action: 'tasks', session: admin.session }).tasks[0].room, 'Kitchen');
+});
+
+test('a room said out loud is kept, and matched to a room already in use', () => {
+  const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, understood: [{ title: 'Wipe the windows', room: 'living ROOM' }, { title: 'Wipe the oven', room: 'Kitchen' }, { title: 'Sort the mail' }] });
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  app.post({ action: 'saveTask', session: admin.session, titleEn: 'Dust', area: 'Home', category: 'Cleaning', frequency: 'daily', weight: 1, owner: admin.me.id, room: 'Living room' });
+  assert.strictEqual(app.post({ action: 'sayTask', session: admin.session, audio: 'AAAA' }).added, 3);
+  assert.deepStrictEqual(app.post({ action: 'tasks', session: admin.session }).tasks.map((t) => t.room), ['Living room', 'Living room', 'Kitchen', '']);
+});
+
 test('tasks saved in the same second never share an id', () => {
   const { app, task, A } = house();
   const real = Math.random;
@@ -172,7 +194,7 @@ test('a person sees only their own tasks, and nothing about how often or how hea
   const hers = day(helper);
   assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
   assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
-  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'sent', 'status', 'title']);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'status', 'title']);
   assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
 });
 

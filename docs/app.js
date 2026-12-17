@@ -330,6 +330,20 @@
     });
     return card;
   }
+  // Rooms (owner, December 16, 2026): inside a category, tasks are divided by room. A person reading Spanish gets the usual rooms in Spanish.
+  var ROOMS_ES = { "living room": "Sala", "kitchen": "Cocina", "dining room": "Comedor", "bathroom": "Baño", "bedroom": "Dormitorio", "master bedroom": "Dormitorio principal",
+    "basement": "Sótano", "playroom": "Cuarto de juegos", "office": "Oficina", "laundry room": "Lavandería", "garage": "Garaje", "backyard": "Patio", "porch": "Porche",
+    "hallway": "Pasillo", "entrance": "Entrada", "guest room": "Cuarto de huéspedes", "kids' room": "Cuarto de los niños", "attic": "Ático", "stairs": "Escaleras", "upstairs": "Arriba", "downstairs": "Abajo" };
+  function roomName(room) { return S.lang === "es" ? (ROOMS_ES[String(room).toLowerCase()] || room) : room; }
+  function byRoom(list, row) {
+    var rooms = [];
+    list.forEach(function (x) { var r = x.room || ""; if (rooms.indexOf(r) < 0) rooms.push(r); });
+    if (rooms.length === 1 && rooms[0] === "") return list.map(row);
+    rooms.sort(function (a, b) { return (a === "") - (b === "") || a.localeCompare(b); });
+    return rooms.map(function (r) {
+      return [el("div", { class: "room", text: r ? roomName(r) : t("no_room") }), list.filter(function (x) { return (x.room || "") === r; }).map(row)];
+    });
+  }
   function byCategory(list) {
     var groups = [], byKey = {};
     list.forEach(function (x) {
@@ -342,7 +356,7 @@
       var n = g.tasks.filter(function (x) { return x.status === "done"; }).length;
       return el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
         el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: n + " / " + g.tasks.length })),
-        g.tasks.map(function (x) { return taskRow(x, false); }));
+        byRoom(g.tasks, function (x) { return taskRow(x, false); }));
     });
   }
   function sectionHead(key) { return el("h2", { class: "section-head span", text: t(key) }); }
@@ -410,7 +424,7 @@
   function tasksScreen() {
     var parts = [];
     function openTask(x, confirm) {
-      S.note = ""; S.form = { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date, active: confirm ? true : x.active };
+      S.note = ""; S.form = { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date, room: x.room || "", active: confirm ? true : x.active };
       S.sheet = { kind: "task" }; render();
     }
     if (S.library) {
@@ -421,12 +435,12 @@
           var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
           function answer(yes) {
             S.library.tasks = S.library.tasks.filter(function (y) { return y !== x; }); render();
-            api("saveTask", { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date || "", active: yes })
+            api("saveTask", { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, area: x.area, category: x.category, owner: x.owner, frequency: x.frequency, weight: x.weight, date: x.date || "", room: x.room || "", active: yes })
               .then(function () { loadLibrary(); S.day = null; }).catch(loadLibrary);
           }
           return el("div", { class: "row wrap" + (isBlue(x.area) ? " blue" : "") },
             el("div", { class: "grow" }, el("div", { class: "title", text: title }),
-              el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + " · " + t("w" + x.weight) + " · " + t("cat_" + x.category) })),
+              el("div", { class: "small quiet", text: personName(x.owner) + " · " + freqText(x.frequency) + " · " + t("w" + x.weight) + " · " + t("cat_" + x.category) + (x.room ? " · " + roomName(x.room) : "") })),
             el("div", { class: "btn-row" },
               el("button", { class: "btn small-btn", type: "button", text: t("remove"), click: function () { answer(false); } }),
               el("button", { class: "btn small-btn", type: "button", text: t("change"), click: function () { openTask(x, true); } }),
@@ -443,7 +457,7 @@
         if (g.area !== lastArea) { lastArea = g.area; parts.push(el("h2", { class: "section-head span" + (isBlue(g.area) ? " blue" : ""), text: t("area_" + g.area) })); }
         parts.push(el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
           el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: String(g.tasks.length) })),
-          g.tasks.map(function (x) {
+          byRoom(g.tasks, function (x) {
             var title = (S.lang === "es" && x.titleEs) ? x.titleEs : (x.titleEn || x.titleEs);
             var when = x.frequency === "one-time" ? (x.date ? withHeb(niceDate(x.date, { month: "short", day: "numeric" }), x.date) : "") : freqText(x.frequency);
             return el("div", { class: "row" },
@@ -611,6 +625,9 @@
       var tf = S.form;
       var own = CUSTOM.exec(tf.frequency || "");
       var once = tf.frequency === "one-time";
+      var knownRooms = [];
+      ((S.library && S.library.tasks) || []).forEach(function (x) { if (x.room && knownRooms.indexOf(x.room) < 0) knownRooms.push(x.room); });
+      knownRooms.sort();
       var people = ((S.library && S.library.people) || (S.day && S.day.people) || []).map(function (x) { return [x.id, x.name]; });
       var field = function (id, key, label) {
         return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: "120", autocomplete: "off", value: tf[key] || "", input: function (e) { tf[key] = e.target.value; } })];
@@ -628,6 +645,9 @@
         }),
         el("label", { text: t("area") }),
         pills(AREAS.map(function (a) { return [a, t("area_" + a)]; }), tf.area, function (v) { tf.area = v; render(); }),
+        el("label", { for: "task-room", text: t("room") }),
+        knownRooms.length ? pills(knownRooms.map(function (r) { return [r, roomName(r)]; }), tf.room, function (v) { tf.room = tf.room === v ? "" : v; render(); }) : null,
+        el("input", { id: "task-room", type: "text", maxlength: "40", autocomplete: "off", value: tf.room || "", input: function (e) { tf.room = e.target.value; } }),
         el("label", { text: t("who") }),
         pills(people, tf.owner, function (v) { tf.owner = v; render(); }),
         once ? null : el("label", { text: t("how_often") }),
@@ -658,7 +678,7 @@
           el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
             if (S.busy) return;
             S.busy = true; S.note = ""; render();
-            api("saveTask", { id: tf.id || "", titleEn: tf.titleEn || "", titleEs: tf.titleEs || "", area: tf.area, category: tf.category, owner: tf.owner, frequency: tf.frequency, weight: tf.weight, date: tf.date || "", active: tf.active !== false })
+            api("saveTask", { id: tf.id || "", titleEn: tf.titleEn || "", titleEs: tf.titleEs || "", area: tf.area, category: tf.category, owner: tf.owner, frequency: tf.frequency, weight: tf.weight, date: tf.date || "", room: tf.room || "", active: tf.active !== false })
               .then(function (j) {
                 S.busy = false;
                 if (!j.ok) { S.note = errorText(j); return render(); }

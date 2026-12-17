@@ -116,6 +116,8 @@ input[type="text"], input[type="password"] { width: 100%; height: 48px; border-r
 .section-head { font-family: Lora, Georgia, serif; font-size: 20px; font-weight: 600; margin: 10px 4px -4px; color: var(--ink); }
 .section-head.blue { color: #1C2F47; }
 .heb { margin-left: 10px; font-family: Nunito, sans-serif; font-size: 14px; font-weight: 600; color: var(--muted); }
+.room { font-size: 13px; font-weight: 800; letter-spacing: .02em; color: var(--accent); margin: 10px 0 -2px; }
+.card-top + .room { margin-top: 2px; }
 .btn.say { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .btn.say[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
 .pills.two-line button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; height: auto; min-height: 54px; padding-top: 6px; padding-bottom: 6px; border-radius: 18px; }
