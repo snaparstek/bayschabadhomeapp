@@ -797,7 +797,8 @@
       var admin = S.me.role === "admin";
       parts = [topbar()].concat(admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : dayScreen()));
       if (admin) parts = parts.concat([nav()], recParts());
-      if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" }, sheetBody())));
+      if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
+        el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));
     }
     var active = document.activeElement && document.activeElement.id;
     root.textContent = "";

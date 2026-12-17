@@ -180,9 +180,9 @@ with sync_playwright() as p:
     # --- language
     a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Español").click()
     expect(a.get_by_role("button", name="Cerrar sesión")).to_be_visible(); shot(a, "9-account-es")
-    a.get_by_role("button", name="Cerrar", exact=True).click(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible()
+    a.get_by_role("button", name="Cerrar", exact=True).first.click(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible()
     a.reload(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible(); ok("an admin switches to Spanish and it is remembered")
-    a.get_by_role("button", name="Cuenta").click(); a.get_by_role("button", name="English").click(); a.get_by_role("button", name="Close", exact=True).click()
+    a.get_by_role("button", name="Cuenta").click(); a.get_by_role("button", name="English").click(); a.get_by_role("button", name="Close", exact=True).first.click()
 
     # --- the round button
     before = len(state()["feedback"])
@@ -207,7 +207,7 @@ with sync_playwright() as p:
     expect(a.get_by_text("Member · Español · Off")).to_be_visible()
     a.get_by_role("button", name="Dov", exact=True).click(); a.get_by_role("button", name="Switch off").click()
     expect(a.get_by_text("That is you")).to_be_visible(); ok("a person can be switched off; an admin cannot switch themselves off")
-    a.get_by_role("button", name="Close", exact=True).click()
+    a.get_by_role("button", name="Close", exact=True).first.click()
 
     # --- no link at all
     s = new_phone(); s.goto(BASE); expect(s.get_by_text("Private link needed")).to_be_visible(); shot(s, "12-closed")
