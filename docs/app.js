@@ -827,7 +827,7 @@
   function render() {
     var parts;
     if (S.screen === "loading") parts = [el("div", { class: "splash" },
-      el("img", { class: "splash-icon", src: "house-icon-512.png", alt: "" }),
+      el("img", { class: "splash-icon", src: "home-icon-512.png", alt: "" }),
       el("h1", { text: t("app") }),
       el("p", { class: "tagline", text: t("tagline") }))];
     else if (S.screen === "closed") parts = [doorClosed()];
