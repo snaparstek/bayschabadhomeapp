@@ -177,6 +177,24 @@ test('a room said out loud is kept, and matched to a room already in use', () =>
   assert.deepStrictEqual(app.post({ action: 'tasks', session: admin.session }).tasks.map((t) => t.room), ['Living room', 'Living room', 'Kitchen', '']);
 });
 
+test('the house\'s floors and rooms come from the Rooms tab, in its order, and voice uses them', () => {
+  const said = [{ title: 'Clean the microwave', who: 'helper', room: 'kitchen', category: 'Cleaning', frequency: 'weekly', weight: 1 }];
+  const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, understood: said });
+  app.at(MON);
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  const p = app.post({ action: 'addPerson', session: admin.session, name: 'Helper', role: 'member', language: 'es' });
+  const helper = app.post({ action: 'setpin', key: p.key, pin: '7359' });
+  assert.deepStrictEqual(app.post({ action: 'tasks', session: admin.session }).rooms, [], 'an empty Rooms tab: no rooms');
+  app.sheets.Rooms.rows.push(['R3', 'Top floor', 'Piso de arriba', 3, 'Top floor'], ['R1', 'Main floor', 'Planta principal', 1, 'Main floor'],
+    ['R2', ' Kitchen ', 'Cocina', 2, 'Main floor'], ['R4', "Girls' room", 'Cuarto de las niñas', 4, 'Top floor'], ['R5', '', 'x', 5, 'Top floor']);
+  const want = [{ name: 'Main floor', es: 'Planta principal', floor: 'Main floor' }, { name: 'Kitchen', es: 'Cocina', floor: 'Main floor' },
+    { name: 'Top floor', es: 'Piso de arriba', floor: 'Top floor' }, { name: "Girls' room", es: 'Cuarto de las niñas', floor: 'Top floor' }];
+  assert.deepStrictEqual(app.post({ action: 'tasks', session: admin.session }).rooms, want);
+  assert.deepStrictEqual(app.post({ action: 'day', session: helper.session }).rooms, want, 'a member gets the room names too, for Spanish');
+  app.post({ action: 'sayTask', session: admin.session, audio: Buffer.from('s').toString('base64') });
+  assert.strictEqual(app.post({ action: 'tasks', session: admin.session }).tasks[0].room, 'Kitchen', 'matched to the house\'s own room');
+});
+
 test('tasks saved in the same second never share an id', () => {
   const { app, task, A } = house();
   const real = Math.random;

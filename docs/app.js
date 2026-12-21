@@ -353,12 +353,26 @@
   var ROOMS_ES = { "living room": "Sala", "kitchen": "Cocina", "dining room": "Comedor", "bathroom": "Baño", "bedroom": "Dormitorio", "master bedroom": "Dormitorio principal",
     "basement": "Sótano", "playroom": "Cuarto de juegos", "office": "Oficina", "laundry room": "Lavandería", "garage": "Garaje", "backyard": "Patio", "porch": "Porche",
     "hallway": "Pasillo", "entrance": "Entrada", "guest room": "Cuarto de huéspedes", "kids' room": "Cuarto de los niños", "attic": "Ático", "stairs": "Escaleras", "upstairs": "Arriba", "downstairs": "Abajo" };
-  function roomName(room) { return S.lang === "es" ? (ROOMS_ES[String(room).toLowerCase()] || room) : room; }
+  // The house's floors and rooms come from the Rooms tab, in its order (owner, December 20, 2026): a floor first, then its rooms.
+  function house() { return (S.library && S.library.rooms) || (S.day && S.day.rooms) || []; }
+  function roomAt(room) {
+    var key = String(room).toLowerCase(), list = house();
+    for (var i = 0; i < list.length; i++) if (list[i].name.toLowerCase() === key) return i;
+    return -1;
+  }
+  function roomName(room) {
+    var i = roomAt(room);
+    if (i > -1) return S.lang === "es" && house()[i].es ? house()[i].es : house()[i].name;
+    return S.lang === "es" ? (ROOMS_ES[String(room).toLowerCase()] || room) : room;
+  }
   function byRoom(list, row) {
     var rooms = [];
     list.forEach(function (x) { var r = x.room || ""; if (rooms.indexOf(r) < 0) rooms.push(r); });
     if (rooms.length === 1 && rooms[0] === "") return list.map(row);
-    rooms.sort(function (a, b) { return (a === "") - (b === "") || a.localeCompare(b); });
+    rooms.sort(function (a, b) {
+      var i = roomAt(a), j = roomAt(b);
+      return (a === "") - (b === "") || (i < 0) - (j < 0) || (i - j) || a.localeCompare(b);
+    });
     return rooms.map(function (r) {
       return [el("div", { class: "room", text: r ? roomName(r) : t("no_room") }), list.filter(function (x) { return (x.room || "") === r; }).map(row)];
     });
@@ -651,9 +665,11 @@
       var tf = S.form;
       var own = CUSTOM.exec(tf.frequency || "");
       var once = tf.frequency === "one-time";
-      var knownRooms = [];
-      ((S.library && S.library.tasks) || []).forEach(function (x) { if (x.room && knownRooms.indexOf(x.room) < 0) knownRooms.push(x.room); });
+      var knownRooms = [], floors = [];
+      ((S.library && S.library.tasks) || []).forEach(function (x) { if (x.room && roomAt(x.room) < 0 && knownRooms.indexOf(x.room) < 0) knownRooms.push(x.room); });
       knownRooms.sort();
+      house().forEach(function (x) { if (floors.indexOf(x.floor) < 0) floors.push(x.floor); });
+      var pickRoom = function (v) { tf.room = tf.room === v ? "" : v; render(); };
       var people = ((S.library && S.library.people) || (S.day && S.day.people) || []).map(function (x) { return [x.id, x.name]; });
       var field = function (id, key, label) {
         return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: "120", autocomplete: "off", value: tf[key] || "", input: function (e) { tf[key] = e.target.value; } })];
@@ -672,7 +688,11 @@
         el("label", { text: t("area") }),
         pills(AREAS.map(function (a) { return [a, t("area_" + a)]; }), tf.area, function (v) { tf.area = v; render(); }),
         el("label", { for: "task-room", text: t("room") }),
-        knownRooms.length ? pills(knownRooms.map(function (r) { return [r, roomName(r)]; }), tf.room, function (v) { tf.room = tf.room === v ? "" : v; render(); }) : null,
+        floors.map(function (f) {
+          return [el("div", { class: "room", text: roomName(f) }),
+            pills(house().filter(function (x) { return x.floor === f; }).map(function (x) { return [x.name, x.name === x.floor ? t("whole_floor") : roomName(x.name)]; }), tf.room, pickRoom)];
+        }),
+        knownRooms.length ? pills(knownRooms.map(function (r) { return [r, roomName(r)]; }), tf.room, pickRoom) : null,
         el("input", { id: "task-room", type: "text", maxlength: "40", autocomplete: "off", value: tf.room || "", input: function (e) { tf.room = e.target.value; } }),
         el("label", { text: t("who") }),
         pills(people, tf.owner, function (v) { tf.owner = v; render(); }),
