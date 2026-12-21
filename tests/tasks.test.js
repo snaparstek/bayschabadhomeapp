@@ -188,6 +188,71 @@ test('tasks saved in the same second never share an id', () => {
   assert.strictEqual(new Set(app.sheets.Tasks.rows.slice(1).map((r) => r[0])).size, 30);
 });
 
+test('a routine on set days of the week: every Monday and Thursday, every other Tuesday', () => {
+  const { app, admin, helper, task, day, H } = house();
+  const mt = task(H, { titleEn: 'Garbage to the front', frequency: 'weekly', days: ['thu', 'mon', 'monday', 'sat', '=1'] });
+  const tu = task(H, { titleEn: 'Clean the upstairs couch', frequency: 'every 2 weeks', days: ['tue'] });
+  const dl = task(H, { titleEn: 'Daily', frequency: 'daily', days: ['mon'] });
+  const lib = app.post({ action: 'tasks', session: admin.session }).tasks;
+  const of = (id) => lib.find((t) => t.id === id);
+  assert.deepStrictEqual(of(mt).days, ['mon', 'thu'], 'in week order, once each, never Shabbos');
+  assert.deepStrictEqual(of(dl).days, [], 'days only for a routine every week or every N weeks');
+  const row = app.sheets.Tasks.rows.find((r) => r[0] === mt);
+  assert.deepStrictEqual([row[9], row[10]], ['days', 'mon thu']);
+  assert.ok(!app.sheets.Tasks.rows.slice(1).some((r) => /^[=+\-@]/.test(String(r[10]))));
+  let session = admin.session;
+  for (let i = 0; i < 8 * 7; i++) {          // eight weeks, a day at a time
+    let r = app.post({ action: 'day', session });
+    if (r.error === 'signed_out') { session = app.post({ action: 'signin', key: admin.key, pin: '4821' }).session; r = app.post({ action: 'day', session }); }
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    app.later(DAY);
+  }
+  const dates = (id) => app.sheets.Schedule.rows.slice(1).filter((r) => r[1] === id).map((r) => String(r[2]).slice(0, 10)).sort();
+  const wd = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+  const garbage = dates(mt);
+  assert.strictEqual(garbage.length, 20, 'twice a week for ten weeks (this week and next are always laid out)');
+  assert.ok(garbage.every((d) => wd(d) === 1 || wd(d) === 4), 'only Mondays and Thursdays');
+  assert.strictEqual(garbage[0], '2026-12-14', 'from today');
+  const couch = dates(tu);
+  assert.strictEqual(couch.length, 5, 'every other week of the ten');
+  assert.ok(couch.every((d) => wd(d) === 2), 'only Tuesdays');
+  for (let i = 1; i < couch.length; i++) assert.strictEqual((Date.parse(couch[i]) - Date.parse(couch[i - 1])) / DAY, 14);
+});
+
+test('a set day that is Yom Tov moves to the working day before', () => {
+  const { task, day, helper, H } = house('2027-04-19T15:00:00Z');     // Monday; Thursday and Friday are the last days of Pesach
+  task(H, { titleEn: 'Thursday job', frequency: 'weekly', days: ['thu'] });
+  assert.deepStrictEqual(day(helper).tasks.map((t) => t.date), ['2027-04-21']);
+});
+
+test('changing the days of a routine lays its open days out again', () => {
+  const { app, admin, task, day, helper, H } = house();
+  const id = task(H, { titleEn: 'Shoe rack', frequency: 'weekly', days: ['mon', 'thu'] });
+  assert.deepStrictEqual(day(helper).tasks.map((t) => t.date), ['2026-12-14', '2026-12-17']);
+  const save = (over) => assert.strictEqual(app.post(Object.assign({ action: 'saveTask', session: admin.session, id, titleEn: 'Shoe rack', area: 'Home', category: 'Organization', frequency: 'weekly', weight: 1, owner: H }, over)).ok, true);
+  save({ days: ['tue', 'fri'] });
+  assert.deepStrictEqual(day(helper).tasks.map((t) => t.date).sort(), ['2026-12-15', '2026-12-18']);
+  save({ days: [] });
+  assert.strictEqual(day(helper).tasks.length, 1, 'with no days, once in the week on the lightest day');
+  save({ days: [] });
+  assert.strictEqual(day(helper).tasks.length, 1, 'saving it unchanged moves nothing');
+});
+
+test('days said out loud are kept for a weekly routine', () => {
+  const said = [
+    { title: 'Mop the main floor', who: 'helper', category: 'Cleaning', frequency: 'weekly', days: ['Monday', 'wed', 'Friday'], weight: 3 },
+    { title: 'Monthly thing', who: 'helper', category: 'Cleaning', frequency: 'monthly', days: ['mon'], weight: 2 },
+    { title: 'Every other Tuesday', who: 'helper', category: 'Cleaning', frequency: 'every 2 weeks', days: 'tuesday', weight: 2 }
+  ];
+  const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'k', UPLOADS_FOLDER_ID: 'f' }, understood: said });
+  app.at(MON);
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  app.post({ action: 'addPerson', session: admin.session, name: 'Helper', role: 'member', language: 'es' });
+  assert.strictEqual(app.post({ action: 'sayTask', session: admin.session, audio: Buffer.from('s').toString('base64') }).added, 3);
+  const list = app.post({ action: 'tasks', session: admin.session }).tasks;
+  assert.deepStrictEqual(list.map((t) => t.days), [['mon', 'wed', 'fri'], [], ['tue']]);
+});
+
 test('a person sees only their own tasks, and nothing about how often or how heavy', () => {
   const { admin, helper, task, day, A, H } = house();
   task(A, { titleEn: 'Admin only' }); task(H, { titleEn: 'Helper only' });
