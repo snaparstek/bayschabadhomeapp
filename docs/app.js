@@ -28,9 +28,10 @@
     kind: "routine",  // which half of the task library is showing: routines or tasks
     day: null,        // what the back end says about my week: today, days, tasks, and for an admin people and notDone
     library: null,    // the task library, admins only
-    shop: null,       // the shopping screen: stores, products and one week's list (admins only)
+    shop: null,       // the shopping screen: stores, products and the list (admins only)
     shopTab: "list",  // list, items (products) or stores
-    shopStore: store.get("shopStore") || "*"   // the store the list and products are narrowed to on this device, "*" for all
+    shopStore: store.get("shopStore") || "*",  // the store the list and products are narrowed to on this device, "*" for all
+    shopKind: store.get("shopKind") || "*"     // the kind of product the products are narrowed to on this device
   };
 
   function t(key, vars) {
@@ -558,21 +559,21 @@
     ];
   }
 
-  // ---- shopping (admins; owner, December 22, 2026): stores, products with a main and a backup store, and each week's list by store
+  // ---- shopping (admins; owner, December 22, 2026): stores, products with a main and a backup store and an aisle at each
+  // store, and one running list split by store. No this week or next week: an item is on the list or it is not, and what is
+  // not bought goes to Next time, which shows for the rest of the day like a summary of the shop.
   var PCATS = ["Produce", "Dairy and eggs", "Meat and fish", "Bread and wraps", "Snacks", "Pantry", "Baking", "Spices", "Sauces and condiments", "Coffee and tea", "Drinks", "Frozen", "Paper and plastic", "Household", "Alcohol"];
   var STORE_GROUPS = ["main", "secondary", "meat"];
   function pcatAt(c) { var i = PCATS.indexOf(c); return i < 0 ? 99 : i; }
   function pcat(c) { var i = PCATS.indexOf(c); return i > -1 ? t("pcat_" + i) : (c || t("pcat_other")); }
-  function isoAdd(iso, n) { var d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
-  function loadShop(week) {
-    return api("shop", { week: week || (S.shop && S.shop.week) || "" }).then(function (j) { if (j.ok) { S.shop = j; render(); } }).catch(function () {});
+  function kindOf(x) { return PCATS.indexOf(x.category) > -1 ? x.category : ""; }
+  function loadShop() {
+    return api("shop", {}).then(function (j) { if (j.ok) { S.shop = j; render(); } }).catch(function () {});
   }
-  // Every change answers with the screen as it now stands, for the week being looked at.
+  // Every change answers with the screen as it now stands.
   function shopDo(action, data, after) {
-    var body = { view: S.shop ? S.shop.week : "" };
-    Object.keys(data).forEach(function (k) { body[k] = data[k]; });
     S.busy = true;
-    return api(action, body).then(function (j) {
+    return api(action, data).then(function (j) {
       S.busy = false;
       if (j.ok) S.shop = j;
       if (after) after(j); else if (!j.ok) loadShop();
@@ -584,17 +585,24 @@
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
     return null;
   }
+  function storeOf(name) {
+    var list = (S.shop && S.shop.stores) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i];
+    return null;
+  }
   function itemName(x) { return x ? (S.lang === "es" && x.nameEs ? x.nameEs : x.name) : ""; }
+  function aisleAt(x, storeName) { return (x && x.aisles && storeName && x.aisles[storeName]) || ""; }
   function openStores() { return S.shop.stores.filter(function (s) { return s.active; }).map(function (s) { return s.name; }); }
-  function nextStore(r) {               // where "not found here" sends it: the backup store, else the main store, if not tried yet
+  function nextStore(r) {               // where "not there" sends it: the backup store, else the main store, if not tried yet
     var x = itemOf(r.item) || {}, tried = r.notFoundAt.concat(r.store ? [r.store] : []), open = openStores();
     return [x.backup, x.store].filter(function (s) { return s && tried.indexOf(s) < 0 && open.indexOf(s) > -1; })[0] || "";
   }
   function bySort(a, b) { return (pcatAt(a.category) - pcatAt(b.category)) || itemName(a).localeCompare(itemName(b)); }
+  function byRow(a, b) { return bySort(itemOf(a.item) || {}, itemOf(b.item) || {}); }
   function openItem(x, name, addTo) {
     S.note = "";
-    S.form = x ? { id: x.id, name: x.name, nameEs: x.nameEs, category: x.category, store: x.store, backup: x.backup, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active }
-      : { name: name || "", nameEs: "", category: "Pantry", store: "", backup: "", quantity: "", everyWeek: false, active: true, addTo: addTo || "" };
+    S.form = x ? { id: x.id, name: x.name, nameEs: x.nameEs, category: x.category, store: x.store, backup: x.backup, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active, aisle: aisleAt(x, x.store), newAisle: "" }
+      : { name: name || "", nameEs: "", category: "Pantry", store: "", backup: "", quantity: "", everyWeek: false, active: true, addTo: !!addTo, aisle: "", newAisle: "" };
     S.sheet = { kind: "item" }; render();
   }
   function openStore(s) {
@@ -602,13 +610,13 @@
     S.form = s ? { oldName: s.name, name: s.name, group: s.group, active: s.active } : { name: "", group: "main", active: true };
     S.sheet = { kind: "store" }; render();
   }
-  // A row that can be swiped (owner, December 22, 2026): right to put the product on the list, left to change its store.
-  // Buttons in the row and a tap on it still work; a swipe that does not go far enough springs back.
-  function swipeRow(cls, content, onRight, onLeft, onTap) {
+  // A row that can be swiped (owner, December 22, 2026): right to put the product on the list (or take it off again),
+  // left to change its store. Buttons in the row and a tap on it still work; a swipe that does not go far enough springs back.
+  function swipeRow(cls, content, onRight, onLeft, onTap, rightOff) {
     var top = el("div", { class: "row swipe-top " + cls }, content);
-    var box = el("div", { class: "swipe" },
+    var box = el("div", { class: "swipe" + (rightOff ? " right-off" : "") },
       el("div", { class: "swipe-under", "aria-hidden": "true" },
-        el("span", { class: "swipe-add" }, onRight ? [icon(ICONS.plus, 18), el("span", { text: t("swipe_add") })] : null),
+        el("span", { class: "swipe-add" }, onRight ? [icon(rightOff ? ["M6 6l12 12", "M18 6L6 18"] : ICONS.plus, 18), el("span", { text: t(rightOff ? "swipe_off" : "swipe_add") })] : null),
         el("span", { class: "swipe-store" }, onLeft ? [el("span", { text: t("swipe_store") }), icon(ICONS.shop, 18)] : null)),
       top);
     var x0 = 0, y0 = 0, dx = 0, id = null, mode = "", swiped = false;
@@ -653,55 +661,97 @@
     for (var i = 0; i < list.length; i++) if (list[i].item === itemId) return list[i];
     return null;
   }
-  function addToWeek(x) {
+  // Swipe right (or the round button) puts a product on the list; on the list already, it takes it off again.
+  function toggleOnList(x) {
     var r = rowOf(x.id);
-    if (r && !r.bought) return;
-    if (r) r.bought = false; else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, notFoundAt: [] });
-    S.note = t("added", { name: itemName(x) }); render();                // show it at once, then tell the back end
-    shopDo("shopAdd", { item: x.id, week: S.shop.week }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+    if (r && !r.bought) {
+      S.shop.list = S.shop.list.filter(function (y) { return y !== r; });
+      S.note = t("taken_off", { name: itemName(x) }); render();               // show it at once, then tell the back end
+      return shopDo("shopOff", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+    }
+    if (r) { r.bought = false; r.next = false; } else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, next: false, notFoundAt: [] });
+    S.note = t("added", { name: itemName(x) }); render();
+    shopDo("shopAdd", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
   }
   function openSwipeStore(x) {
     var r = rowOf(x.id);
     S.note = ""; S.form = { store: (r && r.store) || x.store || "" }; S.sheet = { kind: "swipestore", item: x.id }; render();
   }
-  // Narrow the list and the products to one store, for the store you are going to. Kept on this device.
+  // Small pills along the top (owner, December 22, 2026: the store buttons much smaller). Kept on this device.
+  function smallPills(options, current, pick, scroll) {
+    var box = pills(options, current, pick);
+    box.classList.add("tiny");
+    if (scroll) box.classList.add("scroll");
+    return box;
+  }
+  // Narrow the list and the products to one store, for the store you are going to.
   function storeFilter(counts) {
     var options = [["*", t("all_stores")]];
-    S.shop.stores.forEach(function (s) { if (counts[s.name] != null || S.shopStore === s.name) options.push([s.name, s.name + " · " + (counts[s.name] || 0)]); });
+    openStores().forEach(function (n) { if (counts[n] != null || S.shopStore === n) options.push([n, n + " · " + (counts[n] || 0)]); });
     if (counts[""] != null || S.shopStore === "") options.push(["", t("needs_store") + " · " + (counts[""] || 0)]);
-    return pills(options, S.shopStore, function (v) { S.shopStore = S.shopStore === v ? "*" : v; store.set("shopStore", S.shopStore); render(); });
+    return smallPills(options, S.shopStore, function (v) { S.shopStore = S.shopStore === v ? "*" : v; store.set("shopStore", S.shopStore); render(); });
   }
-  function weekSeg(v) {
-    var nextW = isoAdd(v.thisWeek, 7);
-    function week(w, label) { return el("button", { type: "button", "aria-pressed": String(v.week === w), text: label, click: function () { loadShop(w); } }); }
-    return el("div", { class: "seg" }, week(v.thisWeek, t("this_week")), week(nextW, t("next_week") + (v.week !== nextW && v.nextCount ? " · " + v.nextCount : "")));
+  // A bar of kinds at the top of the products, such as produce or dairy (owner, December 22, 2026).
+  function kindFilter(counts) {
+    var options = [["*", t("all_kinds")]];
+    PCATS.forEach(function (c, i) { if (counts[c] || S.shopKind === c) options.push([c, t("pcat_" + i)]); });
+    if (counts[""] || S.shopKind === "") options.push(["", t("pcat_other")]);
+    return smallPills(options, S.shopKind, function (v) { S.shopKind = S.shopKind === v ? "*" : v; store.set("shopKind", S.shopKind); render(); }, true);
+  }
+  // The round microphone for saying a store's aisles while walking it.
+  function sayAislesButton(storeName, withLabel) {
+    var on = rec.state === "recording" && rec.purpose === "aisles" && rec.store === storeName;
+    return el("button", { class: "btn say" + (withLabel ? " wide" : " say-icon"), type: "button", "data-say": "aisles", "data-store": storeName, "aria-pressed": String(on),
+      "aria-label": withLabel ? null : t(on ? "stop" : "say_aisles"),
+      click: function () { if (rec.state === "recording") stopRec(); else if (rec.state !== "sending") startRec("aisles", storeName); } },
+      icon(ICONS.mic, 20), withLabel ? el("span", { class: "say-label", "data-label": "say_aisles", text: t(on ? "stop" : "say_aisles") }) : null);
   }
   function shopRowEl(r) {
     var x = itemOf(r.item), name = itemName(x);
-    var sub = [r.quantity, r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : ""].filter(String).join(" · ");
+    var sub = [r.quantity, r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : "", r.next && r.notFoundAt.length && r.store ? t("next_at", { store: r.store }) : ""].filter(String).join(" · ");
     return swipeRow("task" + (r.bought ? " is-done" : ""), [
       el("button", { class: "tick", type: "button", "aria-label": t(r.bought ? "mark_not_bought" : "mark_bought", { title: name }), click: function () {
-        r.bought = !r.bought; render();                                   // show it at once, then tell the back end
+        r.bought = !r.bought; if (r.bought) r.next = false; render();     // show it at once, then tell the back end
         shopDo("shopRow", { id: r.id, op: r.bought ? "bought" : "unbought" });
       } }, checkCircle(r.bought)),
       el("div", { class: "grow" }, el("div", { class: "title", text: name }), sub ? el("div", { class: "small quiet", text: sub }) : null),
       el("button", { class: "tick", type: "button", "aria-label": t("more_about", { title: name }), click: function () {
-        S.note = ""; S.form = { quantity: r.quantity }; S.sheet = { kind: "shoprow", row: r }; render();
+        S.note = ""; S.form = { quantity: r.quantity, newAisle: "" }; S.sheet = { kind: "shoprow", row: r }; render();
       } }, icon(ICONS.dots, 22))], null, x ? function () { openSwipeStore(x); } : null);
   }
-  // A product in the products list or the Add panel: swipe right to put it on the week's list, left to change its store.
+  // A product in the products list or the Add panel: swipe right to put it on the list or take it off, left to change its store.
   function productRow(x, sub) {
-    var r = rowOf(x.id), on = r && !r.bought;
+    var r = rowOf(x.id), on = !!(r && !r.bought);
     return swipeRow("", [
       el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
-      on ? el("span", { class: "tick", "aria-label": t("on_list") }, checkCircle(true))
-        : el("button", { class: "tick", type: "button", "aria-label": t("add_named", { name: itemName(x) }), click: function () { addToWeek(x); } }, icon(ICONS.plus, 22))],
-      function () { addToWeek(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); });
+      el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x); } },
+        on ? checkCircle(true) : icon(ICONS.plus, 22))],
+      function () { toggleOnList(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); }, on);
+  }
+  // One store's card. With that one store chosen, its items are grouped by aisle, in the store's order of aisles.
+  function storeCard(k, rows, one) {
+    var s = storeOf(k), aisles = (s && s.aisles) || [];
+    var open = rows.filter(function (r) { return !r.bought; }), got = rows.filter(function (r) { return r.bought; });
+    var byAisle = one && k && open.some(function (r) { return aisleAt(itemOf(r.item), k); });
+    var body;
+    if (byAisle) {
+      var heads = {}, names = [];
+      open.forEach(function (r) { var a = aisleAt(itemOf(r.item), k); if (!heads[a]) { heads[a] = []; names.push(a); } heads[a].push(r); });
+      var rank = function (a) { return a === "" ? 1e6 : (aisles.indexOf(a) < 0 ? 1e5 : aisles.indexOf(a)); };
+      names.sort(function (a, b) { return rank(a) - rank(b) || a.localeCompare(b); });
+      body = names.map(function (a) { return [el("div", { class: "room", text: a || t("no_aisle") }), heads[a].sort(byRow).map(shopRowEl)]; });
+      if (got.length) body.push([el("div", { class: "room", text: t("in_cart") }), got.sort(byRow).map(shopRowEl)]);
+    } else body = open.sort(byRow).concat(got.sort(byRow)).map(shopRowEl);
+    return el("section", { class: "card" + (k ? "" : " attention") },
+      el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }),
+        el("div", { class: "card-tools" }, one && k ? sayAislesButton(k, false) : null, el("span", { class: "chip", text: String(open.length) }))),
+      body);
   }
   function shopList(v) {
-    var order = v.stores.map(function (s) { return s.name; });
-    var groups = {}, keys = [];
+    var order = openStores();
+    var groups = {}, keys = [], later = [];
     v.list.forEach(function (r) {
+      if (r.next) { later.push(r); return; }
       var k = order.indexOf(r.store) > -1 ? r.store : "";
       if (!groups[k]) { groups[k] = []; keys.push(k); }
       groups[k].push(r);
@@ -709,23 +759,25 @@
     keys.sort(function (a, b) { return (a !== "") - (b !== "") || order.indexOf(a) - order.indexOf(b); });
     var counts = {};
     keys.forEach(function (k) { counts[k] = groups[k].filter(function (r) { return !r.bought; }).length; });
-    var shown = keys.filter(function (k) { return S.shopStore === "*" || S.shopStore === k; });
+    var one = S.shopStore !== "*";
+    var shown = keys.filter(function (k) { return !one || S.shopStore === k; });
+    var after = later.filter(function (r) { return !one || r.store === S.shopStore || r.notFoundAt.indexOf(S.shopStore) > -1; }).sort(byRow);
     return [
-      weekSeg(v),
       v.list.length ? el("div", { class: "span" }, storeFilter(counts)) : null,
-      shown.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
-      shown.map(function (k) {
-        var rows = groups[k].slice().sort(function (a, b) { return (a.bought - b.bought) || bySort(itemOf(a.item) || {}, itemOf(b.item) || {}); });
-        return el("section", { class: "card" + (k ? "" : " attention") },
-          el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }), el("span", { class: "chip", text: String(rows.filter(function (r) { return !r.bought; }).length) })),
-          rows.map(shopRowEl));
-      })
+      shown.length || after.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
+      shown.map(function (k) { return storeCard(k, groups[k], one); }),
+      after.length ? el("section", { class: "card later" },
+        el("div", { class: "card-top" }, el("h2", { text: t("next_time") }), el("span", { class: "chip", text: String(after.length) })),
+        after.map(shopRowEl)) : null
     ];
   }
   function shopItems(v) {
     var q = (S.itemQ || "").trim().toLowerCase();
-    var order = v.stores.map(function (s) { return s.name; });
-    var list = v.items.filter(function (x) { return !q || (x.name + " " + x.nameEs).toLowerCase().indexOf(q) > -1; }).sort(bySort);
+    var order = openStores();
+    var found = v.items.filter(function (x) { return !q || (x.name + " " + x.nameEs).toLowerCase().indexOf(q) > -1; });
+    var kinds = {};
+    found.forEach(function (x) { var k = kindOf(x); kinds[k] = (kinds[k] || 0) + 1; });
+    var list = found.filter(function (x) { return S.shopKind === "*" || kindOf(x) === S.shopKind; }).sort(bySort);
     var groups = {}, keys = [], counts = {};
     list.forEach(function (x) {
       var k = order.indexOf(x.store) > -1 ? x.store : "";
@@ -735,14 +787,14 @@
     });
     keys.sort(function (a, b) { return (a === "") - (b === "") || order.indexOf(a) - order.indexOf(b); });
     return [
-      weekSeg(v),
       el("input", { id: "item-search", class: "span", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.itemQ || "", input: function (e) { S.itemQ = e.target.value; render(); } }),
+      el("div", { class: "span" }, kindFilter(kinds)),
       el("div", { class: "span" }, storeFilter(counts)),
       keys.filter(function (k) { return S.shopStore === "*" || S.shopStore === k; }).map(function (k) {
         return el("section", { class: "card" + (k ? "" : " attention") },
           el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }), el("span", { class: "chip", text: String(groups[k].length) })),
           groups[k].map(function (x) {
-            return productRow(x, [pcat(x.category), x.backup ? t("backup_is", { store: x.backup }) : "", x.everyWeek ? t("every_week") : "", x.active ? "" : t("off")].filter(String).join(" · "));
+            return productRow(x, [pcat(x.category), aisleAt(x, x.store), x.backup ? t("backup_is", { store: x.backup }) : "", x.everyWeek ? t("every_week") : "", x.active ? "" : t("off")].filter(String).join(" · "));
           }));
       })
     ];
@@ -755,14 +807,16 @@
         el("div", { class: "card-top" }, el("h2", { text: t("group_" + g) }), el("span", { class: "chip", text: String(rows.length) })),
         rows.map(function (s) {
           var n = v.items.filter(function (x) { return x.active && (x.store === s.name || x.backup === s.name); }).length;
+          var sub = [t("n_products", { n: n }), s.aisles.length ? t("n_aisles", { n: s.aisles.length }) : "", s.active ? "" : t("off")].filter(String).join(" · ");
           return el("div", { class: "row" },
-            el("div", { class: "grow" }, el("div", { class: "title", text: s.name }), el("div", { class: "small quiet", text: t("n_products", { n: n }) + (s.active ? "" : " · " + t("off")) })),
+            el("div", { class: "grow" }, el("div", { class: "title", text: s.name }), el("div", { class: "small quiet", text: sub })),
             el("button", { class: "btn small-btn", type: "button", "aria-label": s.name, click: function () { openStore(s); } }, icon(ICONS.dots, 22)));
         }));
     });
   }
   function shopScreen() {
     var v = S.shop, tab = S.shopTab || "list";
+    if (v && S.shopStore !== "*" && S.shopStore !== "" && openStores().indexOf(S.shopStore) < 0) { S.shopStore = "*"; store.set("shopStore", "*"); }
     function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.shopTab = id; render(); } }); }
     var main = tab === "items" ? [t("add_product"), function () { openItem(null); }]
       : tab === "stores" ? [t("add_store"), function () { openStore(null); }]
@@ -777,7 +831,7 @@
   }
   // Two people can shop at once in different stores: the list refreshes itself while it is open.
   setInterval(function () {
-    if (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet && !S.busy && document.visibilityState === "visible") loadShop();
+    if (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet && !S.busy && rec.state !== "recording" && document.visibilityState === "visible") loadShop();
   }, 20000);
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible" && S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet) loadShop();
@@ -977,7 +1031,7 @@
       ];
     }
     if (sh.kind === "shoprow") {
-      var r = sh.row, rowName = itemName(itemOf(r.item)), to = nextStore(r);
+      var r = sh.row, rx = itemOf(r.item), rowName = itemName(rx), to = nextStore(r);
       var rowOp = function (data, stay) {
         if (S.busy) return;
         data.id = r.id;
@@ -986,20 +1040,32 @@
           if (!stay) { S.sheet = null; S.form = {}; }
         });
       };
+      var rs = storeOf(r.store), rowAisles = (rs && rs.aisles) || [], here = aisleAt(rx, r.store);
+      var setAisle = function (a) {
+        if (S.busy || !rx || !r.store) return;
+        shopDo("setAisle", { item: rx.id, store: r.store, aisle: a }, function (j) { if (!j.ok) S.note = errorText(j); else S.form.newAisle = ""; });
+      };
       return [
         el("h2", { text: rowName }),
         el("div", { class: "small quiet", text: [r.store || t("needs_store"), r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : ""].filter(String).join(" · ") }),
         el("button", { class: "btn main-action wide", type: "button", disabled: S.busy, text: t(r.bought ? "not_bought" : "bought"), click: function () { rowOp({ op: r.bought ? "unbought" : "bought" }); } }),
-        r.bought ? null : el("button", { class: "btn wide", type: "button", disabled: S.busy, text: to ? t("not_found_try", { store: to }) : t("not_found"), click: function () { rowOp({ op: "notfound" }); } }),
+        r.bought ? null : el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: to ? t("not_found_try", { store: to }) : t("not_found"), click: function () { rowOp({ op: "notfound" }); } }),
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t(r.next ? "back_on_list" : "next_time"), click: function () { rowOp({ op: r.next ? "back" : "next" }); } })),
         el("label", { text: t("move_to") }),
         pills(openStores().map(function (n) { return [n, n]; }), r.store, function (n) { if (n !== r.store) rowOp({ op: "store", store: n }); }),
+        r.store ? [
+          el("label", { text: t("aisle") }),
+          pills([["", t("no_aisle")]].concat(rowAisles.map(function (a) { return [a, a]; })), here, function (a) { if (a !== here) setAisle(a); }),
+          el("div", { class: "inline-add" },
+            el("input", { id: "row-aisle", type: "text", maxlength: "40", autocomplete: "off", placeholder: t("new_aisle"), "aria-label": t("new_aisle"), value: S.form.newAisle || "", input: function (e) { S.form.newAisle = e.target.value; } }),
+            el("button", { class: "btn", type: "button", disabled: S.busy, text: t("add_aisle"), click: function () { var a = (S.form.newAisle || "").trim(); if (a) setAisle(a); } }))
+        ] : null,
         el("label", { for: "row-qty", text: t("quantity") }),
         el("input", { id: "row-qty", type: "text", maxlength: "30", autocomplete: "off", value: S.form.quantity || "", input: function (e) { S.form.quantity = e.target.value; },
           change: function () { if (S.form.quantity !== r.quantity) { r.quantity = S.form.quantity; rowOp({ op: "quantity", quantity: S.form.quantity }, true); } } }),
         el("div", { class: "note", role: "status", text: S.note }),
-        el("div", { class: "btn-row" },
-          el("button", { class: "btn", type: "button", disabled: S.busy, text: t(S.shop.week === S.shop.thisWeek ? "to_next_week" : "week_after"), click: function () { rowOp({ op: "week", week: isoAdd(S.shop.week, 7) }); } }),
-          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { rowOp({ op: "remove" }); } }))
+        el("button", { class: "btn wide", type: "button", disabled: S.busy, text: t("take_off"), click: function () { rowOp({ op: "remove" }); } })
       ];
     }
     if (sh.kind === "swipestore") {
@@ -1012,8 +1078,8 @@
           var backup = sx.backup === pick ? sx.store : sx.backup;         // the old main store becomes the backup when they swap
           shopDo("saveItem", { id: sx.id, name: sx.name, nameEs: sx.nameEs, category: sx.category, store: pick, backup: backup === pick ? "" : (backup || ""), quantity: sx.quantity, everyWeek: sx.everyWeek, active: sx.active }, after);
         }
-        else if (onRow) shopDo("shopRow", { id: onRow.id, op: "store", store: pick }, after);
-        else shopDo("shopAdd", { item: sx.id, week: S.shop.week, store: pick }, after);
+        else if (onRow && !onRow.bought) shopDo("shopRow", { id: onRow.id, op: "store", store: pick }, after);
+        else shopDo("shopAdd", { item: sx.id, store: pick }, after);
       };
       return [
         el("h2", { text: itemName(sx) }),
@@ -1021,7 +1087,7 @@
         pills(openStores().map(function (n) { return [n, n]; }), pick, function (n) { S.form.store = n; S.note = ""; render(); }),
         el("div", { class: "note", role: "status", text: S.note }),
         el("div", { class: "btn-row" },
-          el("button", { class: "btn", type: "button", disabled: S.busy, text: t(S.shop.week === S.shop.thisWeek ? "just_this_week" : "just_next_week"), click: function () { setStore(false); } }),
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("just_this_once"), click: function () { setStore(false); } }),
           el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("from_now_on"), click: function () { setStore(true); } }))
       ];
     }
@@ -1034,7 +1100,7 @@
         el("h2", { text: t("add_to_list") }),
         el("input", { id: "shop-search", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.form.q || "", input: function (e) { S.form.q = e.target.value; S.note = ""; render(); } }),
         el("div", { class: "note", role: "status", text: S.note }),
-        q && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_product", { name: q }), click: function () { openItem(null, q, S.shop.week); } }) : null,
+        q && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_product", { name: q }), click: function () { openItem(null, q, true); } }) : null,
         el("div", null, found.map(function (x) {
           var head = x.category !== lastCat ? el("div", { class: "room", text: pcat(x.category) }) : null;
           lastCat = x.category;
@@ -1049,14 +1115,20 @@
       var itemField = function (id, key, label, max) {
         return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: String(max), autocomplete: "off", value: f[key] || "", input: function (e) { f[key] = e.target.value; } })];
       };
+      var fs = storeOf(f.store), itemAisles = (fs && fs.aisles) || [];
       return [
         el("h2", { text: f.id ? f.name : t("add_product") }),
         itemField("item-name", "name", t("name"), 80),
         itemField("item-es", "nameEs", t("name_es"), 80),
         el("label", { text: t("main_store") }),
-        pills(names.map(function (n) { return [n, n]; }), f.store, function (n) { f.store = n; if (f.backup === n) f.backup = ""; render(); }),
+        pills(names.map(function (n) { return [n, n]; }), f.store, function (n) { f.store = n; if (f.backup === n) f.backup = ""; f.aisle = aisleAt(itemOf(f.id), n); f.newAisle = ""; render(); }),
         el("label", { text: t("backup_store") }),
         pills([["", t("no_store")]].concat(names.filter(function (n) { return n !== f.store; }).map(function (n) { return [n, n]; })), f.backup || "", function (n) { f.backup = n; render(); }),
+        f.store ? [
+          el("label", { text: t("aisle") + " · " + f.store }),
+          itemAisles.length ? pills([["", t("no_aisle")]].concat(itemAisles.map(function (a) { return [a, a]; })), f.aisle || "", function (a) { f.aisle = a; f.newAisle = ""; render(); }) : null,
+          el("input", { id: "item-aisle", type: "text", maxlength: "40", autocomplete: "off", placeholder: t("new_aisle"), "aria-label": t("new_aisle"), value: f.newAisle || "", input: function (e) { f.newAisle = e.target.value; } })
+        ] : null,
         el("label", { text: t("product_kind") }),
         pills(PCATS.map(function (c, i) { return [c, t("pcat_" + i)]; }), f.category, function (c) { f.category = c; render(); }),
         itemField("item-qty", "quantity", t("quantity"), 30),
@@ -1068,7 +1140,8 @@
           el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
             if (S.busy) return;
             S.note = "";
-            shopDo("saveItem", { id: f.id || "", name: f.name || "", nameEs: f.nameEs || "", category: f.category, store: f.store, backup: f.backup || "", quantity: f.quantity || "", everyWeek: !!f.everyWeek, active: f.active !== false, addTo: f.addTo || "" }, function (j) {
+            shopDo("saveItem", { id: f.id || "", name: f.name || "", nameEs: f.nameEs || "", category: f.category, store: f.store, backup: f.backup || "", quantity: f.quantity || "", everyWeek: !!f.everyWeek, active: f.active !== false, addTo: !!f.addTo,
+              aisle: (f.newAisle || "").trim() || f.aisle || "" }, function (j) {
               if (!j.ok) { S.note = errorText(j); return; }
               S.sheet = null; S.form = {};
             });
@@ -1076,7 +1149,7 @@
       ];
     }
     if (sh.kind === "store") {
-      var sf = S.form;
+      var sf = S.form, sfo = sf.oldName ? storeOf(sf.oldName) : null;
       return [
         el("h2", { text: sf.oldName || t("add_store") }),
         el("label", { for: "store-name", text: t("name") }),
@@ -1084,6 +1157,7 @@
         el("label", { text: t("store_group") }),
         pills(STORE_GROUPS.map(function (g) { return [g, t("group_" + g)]; }), sf.group, function (g) { sf.group = g; render(); }),
         sf.oldName ? pills([[true, t("switch_on")], [false, t("switch_off")]], sf.active, function (a) { sf.active = a; render(); }) : null,
+        sfo ? [el("label", { text: t("aisles") }), sfo.aisles.length ? el("div", { class: "small quiet", text: sfo.aisles.join(" · ") }) : null, sayAislesButton(sfo.name, true)] : null,
         el("div", { class: "note", role: "status", text: S.note }),
         el("div", { class: "btn-row" },
           el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
@@ -1142,7 +1216,24 @@
   }
 
   // ---- the round feedback button (admins): keeps recording while the person moves around the app
-  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback" };   // purpose: feedback about the app, or a task said out loud
+  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback", store: "", doneText: "" };   // purpose: feedback about the app, a task said out loud, or a store's aisles
+  var AISLE_SECONDS = 600;    // walking a store takes longer than a note about the app
+  // The microphone stays open between recordings while the app is in front, so the iPhone does not ask again every time
+  // (owner, December 22, 2026). It is let go when the app is put away, or after 30 quiet minutes.
+  var mic = { stream: null, idle: null };
+  function micLive() { return !!mic.stream && mic.stream.getAudioTracks().some(function (track) { return track.readyState === "live"; }); }
+  function micStream() {
+    clearTimeout(mic.idle);
+    if (micLive()) return Promise.resolve(mic.stream);
+    return navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) { mic.stream = stream; return stream; });
+  }
+  function keepMic() { clearTimeout(mic.idle); mic.idle = setTimeout(dropMic, 30 * 60 * 1000); }
+  function dropMic() {
+    clearTimeout(mic.idle);
+    if (mic.stream) mic.stream.getTracks().forEach(function (track) { track.stop(); });
+    mic.stream = null;
+  }
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden" && rec.state !== "recording") dropMic(); });
   function pickType() {
     var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
     for (var i = 0; i < types.length; i++) if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) return types[i];
@@ -1154,9 +1245,16 @@
     var on = rec.state === "recording";
     rec.fab.setAttribute("aria-pressed", String(on));
     rec.fab.setAttribute("aria-label", t(on ? "stop" : "record"));
-    var label = { recording: t("recording") + " " + fmt(Math.floor((Date.now() - rec.startedAt) / 1000)), sending: t("sending"), sent: t("sent"), failed: t("not_sent"), blocked: t("mic_blocked"), unheard: t("no_words") }[rec.state];
+    var label = { recording: t("recording") + " " + fmt(Math.floor((Date.now() - rec.startedAt) / 1000)), sending: t("sending"), sent: rec.doneText || t("sent"), failed: t("not_sent"), blocked: t("mic_blocked"), unheard: t("no_words") }[rec.state];
     var say = document.getElementById("say-task");
     if (say) { say.setAttribute("aria-pressed", String(on && rec.purpose === "task")); say.lastChild.textContent = t(on && rec.purpose === "task" ? "stop" : "say_task"); }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-say]"), function (b) {
+      var mine = on && rec.purpose === b.getAttribute("data-say") && rec.store === b.getAttribute("data-store");
+      b.setAttribute("aria-pressed", String(mine));
+      var words = b.querySelector(".say-label");
+      if (words) words.textContent = t(mine ? "stop" : words.getAttribute("data-label"));
+      else b.setAttribute("aria-label", t(mine ? "stop" : "say_aisles"));
+    });
     rec.pill.hidden = !label;
     rec.pill.disabled = rec.state !== "failed";
     rec.pill.textContent = "";
@@ -1165,29 +1263,31 @@
   }
   function setRec(state) {
     rec.state = state; clearTimeout(rec.hide);
-    if (state === "sent" || state === "blocked" || state === "unheard") rec.hide = setTimeout(function () { rec.state = "idle"; paintRec(); }, 4000);
+    if (state === "sent" || state === "blocked" || state === "unheard") rec.hide = setTimeout(function () { rec.state = "idle"; rec.doneText = ""; paintRec(); }, rec.doneText ? 8000 : 4000);
     paintRec();
   }
-  function startRec(purpose) {
-    rec.purpose = purpose === "task" ? "task" : "feedback";
+  function startRec(purpose, storeName) {
+    rec.purpose = purpose === "task" || purpose === "aisles" ? purpose : "feedback";
+    rec.store = rec.purpose === "aisles" ? storeName || "" : "";
+    rec.doneText = "";
     if (!navigator.mediaDevices || !window.MediaRecorder) return setRec("blocked");
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    micStream().then(function (stream) {
       rec.stream = stream; rec.chunks = [];
       var type = pickType();
       rec.recorder = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
       rec.recorder.ondataavailable = function (e) { if (e.data && e.data.size) rec.chunks.push(e.data); };
       rec.recorder.onstop = function () {
         clearInterval(rec.tick);
-        rec.stream.getTracks().forEach(function (track) { track.stop(); });
+        if (document.visibilityState === "hidden") dropMic(); else keepMic();     // kept open for the next recording
         rec.secs = Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000));
         rec.blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
         sendRec();
       };
       rec.recorder.start();
       rec.startedAt = Date.now();
-      rec.tick = setInterval(function () { if (Date.now() - rec.startedAt >= MAX_SECONDS * 1000) stopRec(); else paintRec(); }, 500);
+      rec.tick = setInterval(function () { if (Date.now() - rec.startedAt >= (rec.purpose === "aisles" ? AISLE_SECONDS : MAX_SECONDS) * 1000) stopRec(); else paintRec(); }, 500);
       setRec("recording");
-    }).catch(function () { setRec("blocked"); });
+    }).catch(function () { dropMic(); setRec("blocked"); });
   }
   function stopRec() { if (rec.recorder && rec.recorder.state !== "inactive") rec.recorder.stop(); }
   function sendRec() {
@@ -1195,10 +1295,11 @@
     setRec("sending");
     var reader = new FileReader();
     reader.onloadend = function () {
-      var task = rec.purpose === "task";
-      api(task ? "sayTask" : "feedback", { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1] })
+      var task = rec.purpose === "task", aisles = rec.purpose === "aisles";
+      api(task ? "sayTask" : (aisles ? "sayAisles" : "feedback"), { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1], store: rec.store })
         .then(function (j) {
-          if (j.ok) { rec.blob = null; setRec("sent"); if (task) loadLibrary(); }
+          if (j.ok && aisles) { rec.blob = null; S.shop = j; rec.doneText = t("aisles_heard", { a: j.aislesHeard || 0, n: j.placed || 0 }); setRec("sent"); render(); }
+          else if (j.ok) { rec.blob = null; setRec("sent"); if (task) loadLibrary(); }
           else if (j.error === "not_heard") { rec.blob = null; setRec("unheard"); }
           else setRec("failed");
         })

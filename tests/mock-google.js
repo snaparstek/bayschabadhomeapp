@@ -76,6 +76,14 @@ function load(options = {}) {
         fetched.push({ url, payload: o && o.payload });
         if (url.indexOf('chat/completions') > -1) {
           if (options.understood === 'error') return { getResponseCode: () => 500, getContentText: () => '{}' };
+          const rules = JSON.parse(o.payload).messages[0].content;
+          if (rules.indexOf('into aisles') > -1) {   // aisles said in a store: by default the first two products go in a first aisle
+            const m = rules.match(/put in that aisle: (\[.*?\])\. Use only/);
+            const listed = m ? JSON.parse(m[1]) : [];
+            const aisles = options.aisles !== undefined ? options.aisles
+              : [{ name: 'Aisle 1 - Produce', items: listed.slice(0, 2).map((x) => x.id) }, { name: 'Aisle 2 - Dairy', items: [] }];
+            return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ aisles }) } }] }) };
+          }
           const said = JSON.parse(o.payload).messages[1].content;
           const tasks = options.understood === undefined ? [{ title: said, who: '', area: 'Home', category: 'Cleaning', frequency: 'weekly', weight: 2 }] : options.understood;
           return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: typeof tasks === 'string' ? tasks : JSON.stringify({ tasks }) } }] }) };

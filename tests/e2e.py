@@ -65,7 +65,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','saveItem','saveStore']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -215,27 +215,76 @@ with sync_playwright() as p:
     expect(a.get_by_text("That is you")).to_be_visible(); ok("a person can be switched off; an admin cannot switch themselves off")
     a.get_by_role("button", name="Close", exact=True).first.click()
 
-    # --- shopping: stores, a product with a main and a backup store, the week's list split by store
+    # --- shopping: stores, a product with a main and a backup store, one list split by store, aisles, swipes
+    def drag(page, row, dx):
+        a.wait_for_timeout(300); row.evaluate("e => e.scrollIntoView({block: 'center'})"); a.wait_for_timeout(200)
+        box = row.bounding_box(); y = box["y"] + box["height"] / 2; x = box["x"] + box["width"] / 2
+        page.mouse.move(x, y); page.mouse.down(); page.mouse.move(x + dx / 3, y, steps=4); page.mouse.move(x + dx, y, steps=6); page.mouse.up()
     a.get_by_role("navigation").get_by_role("button", name="Shopping").click()
     a.get_by_role("button", name="Stores", exact=True).click()
     for name in ["Bingo", "Costco"]:
         a.get_by_role("button", name="Add a store").click(); a.locator("#store-name").fill(name)
         a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
     a.get_by_role("button", name="Products", exact=True).click()
-    a.get_by_role("button", name="Add a product").click(); a.locator("#item-name").fill("Sugar")
-    a.locator(".sheet .pills").nth(0).get_by_role("button", name="Bingo", exact=True).click()
-    a.locator(".sheet .pills").nth(1).get_by_role("button", name="Costco", exact=True).click()
-    a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("backup Costco")).to_be_visible()
+    for name, kind in [("Sugar", "Baking"), ("Milk", "Dairy and eggs")]:
+        a.get_by_role("button", name="Add a product").click(); a.locator("#item-name").fill(name)
+        a.locator(".sheet .pills").nth(0).get_by_role("button", name="Bingo", exact=True).click()
+        a.locator(".sheet .pills").nth(1).get_by_role("button", name="Costco", exact=True).click()
+        a.locator(".sheet").get_by_role("button", name=kind, exact=True).click()
+        a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    expect(a.get_by_text("backup Costco").first).to_be_visible()
+    assert a.get_by_role("button", name="This week").count() == 0 and a.get_by_role("button", name="Next week").count() == 0
+    bar = a.locator(".pills.scroll"); expect(bar.get_by_role("button", name="Dairy and eggs")).to_be_visible()
+    bar.get_by_role("button", name="Dairy and eggs").click()
+    expect(a.locator(".card").get_by_text("Milk", exact=True)).to_be_visible(); expect(a.locator(".card").get_by_text("Sugar", exact=True)).to_have_count(0); shot(a, "23-kinds")
+    bar.get_by_role("button", name="All", exact=True).click(); expect(a.locator(".card").get_by_text("Sugar", exact=True)).to_be_visible()
+    assert a.locator(".pills.tiny button").first.bounding_box()["height"] < 40, "the store and kind pills are small"
+    ok("products: no this week or next week; a bar of kinds narrows them; the pills are small")
+
+    milk = a.locator(".swipe").filter(has_text="Milk").locator(".swipe-top")
+    drag(a, milk, 120); expect(a.get_by_role("button", name="Take Milk off the list")).to_be_visible()
+    drag(a, a.locator(".swipe").filter(has_text="Milk").locator(".swipe-top"), 120); expect(a.get_by_role("button", name="Add Milk")).to_be_visible()
+    ok("swiping right puts a product on the list, and swiping right again takes it off")
+
     a.get_by_role("button", name="List", exact=True).click()
     a.get_by_role("button", name="Add to the list").click(); a.locator(".sheet").get_by_role("button", name="Add Sugar").click()
-    expect(a.locator(".sheet").get_by_text("Added: Sugar")).to_be_visible(); a.locator(".sheet").get_by_role("button", name="Done").click()
+    expect(a.locator(".sheet").get_by_text("Added: Sugar")).to_be_visible(); a.locator(".sheet").get_by_role("button", name="Add Milk").click()
+    a.locator(".sheet").get_by_role("button", name="Done").click()
     expect(a.locator(".card").filter(has_text="Bingo").get_by_text("Sugar")).to_be_visible()
-    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Not here · try Costco").click()
-    expect(a.locator(".card").filter(has_text="Costco").get_by_text("Not at Bingo")).to_be_visible()
-    a.get_by_role("button", name="Bought: Sugar").click(); expect(a.get_by_role("button", name="Not bought yet: Sugar")).to_be_visible(); shot(a, "22-shopping")
-    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Next week").click()
-    expect(a.get_by_role("button", name="Next week · 1")).to_be_visible()
-    ok("shopping: a product has a main and a backup store; the week's list is split by store; not found moves it to the backup store; bought; next week")
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Not there · try Costco").click()
+    later = a.locator(".card.later"); expect(later.get_by_role("heading", name="Next time")).to_be_visible()
+    expect(later.get_by_text("Not at Bingo · next at Costco")).to_be_visible(); shot(a, "22-shopping")
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Back on the list").click()
+    expect(a.locator(".card.later")).to_have_count(0); expect(a.locator(".card").filter(has_text="Costco").get_by_text("Sugar")).to_be_visible()
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Next time", exact=True).click()
+    expect(a.locator(".card.later").get_by_text("Sugar")).to_be_visible()
+    a.get_by_role("button", name="Bought: Milk").click(); expect(a.get_by_role("button", name="Not bought yet: Milk")).to_be_visible()
+    ok("one list: not there moves it to its backup store and to Next time; back on the list; next time; bought")
+
+    # aisles said out loud in Bingo, then the list grouped by aisle there, and an aisle changed while shopping
+    a.get_by_role("button", name="Stores", exact=True).click(); a.get_by_role("button", name="Bingo", exact=True).click()
+    a.evaluate("() => { window.__mics = 0; const g = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = (c) => { window.__mics++; return g(c); }; }")
+    a.locator(".sheet").get_by_role("button", name="Say the aisles").click(); expect(a.locator(".sheet").get_by_role("button", name="Stop recording")).to_be_visible()
+    a.wait_for_timeout(1200); a.locator(".sheet").get_by_role("button", name="Stop recording").click()
+    expect(a.get_by_text("2 aisles · 2 products placed")).to_be_visible(timeout=15000)
+    expect(a.locator(".sheet").get_by_text("Aisle 1 - Produce · Aisle 2 - Dairy")).to_be_visible()
+    a.get_by_role("button", name="Close", exact=True).first.click()
+    expect(a.get_by_text("2 aisles").first).to_be_visible()
+    a.get_by_role("button", name="List", exact=True).click(); a.locator(".pills.tiny").get_by_role("button", name="Bingo · 0").click()
+    expect(a.locator(".card.later").get_by_text("Sugar")).to_be_visible()
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Bingo", exact=True).click()
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Back on the list").click()
+    card = a.locator(".card").filter(has_text="Bingo"); expect(card.locator(".room").filter(has_text="Aisle 1 - Produce")).to_be_visible(); shot(a, "24-aisles")
+    a.get_by_role("button", name="More: Sugar").click(); a.locator("#row-aisle").fill("Aisle 7 | Baking"); a.locator(".sheet").get_by_role("button", name="Add", exact=True).click()
+    expect(a.locator(".sheet .pills").get_by_role("button", name="Aisle 7 - Baking")).to_have_attribute("aria-pressed", "true")
+    a.get_by_role("button", name="Close", exact=True).first.click(); expect(card.locator(".room").filter(has_text="Aisle 7 - Baking")).to_be_visible()
+    ok("aisles: said out loud in a store, the list there is grouped by aisle, and an aisle can be changed while shopping")
+
+    card.get_by_role("button", name="Say the aisles").click(); a.wait_for_timeout(800); card.get_by_role("button", name="Stop recording").click()
+    expect(a.get_by_text("aisles ·").first).to_be_visible(timeout=15000)
+    assert a.evaluate("window.__mics") < 2, "the microphone was asked for at most once for two recordings"
+    a.locator(".pills.tiny").get_by_role("button", name="All", exact=True).click()
+    ok("the microphone is asked for once, not for every recording")
 
     # --- no link at all
     s = new_phone(); s.goto(BASE); expect(s.get_by_text("Private link needed")).to_be_visible(); shot(s, "12-closed")

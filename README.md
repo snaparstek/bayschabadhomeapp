@@ -39,7 +39,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 
 - `node tests/backend.test.js` runs the back end's sign-in and role checks against stand-ins for Google's services.
 - `node tests/tasks.test.js` runs the task, scheduling and Jewish calendar checks the same way.
-- `node tests/shop.test.js` runs the shopping checks: stores, products, the week's list by store.
+- `node tests/shop.test.js` runs the shopping checks: stores, products, aisles and the one running list by store.
 - `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup
@@ -106,14 +106,14 @@ If the automatic job is not set up, or fails:
 
 ### Starting Claude right away
 
-Claude checks the Feedback tab every night just before 11 pm. To have it start as soon as a recording is sent, connect the back end to Claude's scheduled task once:
+Claude checks the Feedback tab every hour from 7:55 am to 10:55 pm, Sunday to Friday. To have it start as soon as a recording is sent, connect the back end to Claude's scheduled task once:
 
 1. In Claude, open **Scheduled tasks**, open **Bays Chabad Home: voice feedback (Sheets)** and edit it. Under the trigger, choose **Add another trigger**, then **API**, then **Generate token**. Copy the token. It is shown only once.
 2. In the Sheet's script editor, open **Project Settings**, then **Script properties**, and add two properties: `CLAUDE_TASK_TOKEN` with the token, and `CLAUDE_TASK_ID` with the task's id (it starts with `trig_`; Claude can tell you what it is).
 3. Update the back end as described above.
 4. Run the function `testStartClaude` once from the editor. The log says whether Claude was started.
 
-The token is a secret. It belongs only in the script properties, never in this repository or in a chat. Only the id of the recording is sent to Claude; Claude reads the words from the Sheet as before. If the two properties are missing, or Claude cannot be reached, the recording is still saved and waits for the nightly check.
+The token is a secret. It belongs only in the script properties, never in this repository or in a chat. Only the id of the recording is sent to Claude; Claude reads the words from the Sheet as before. If the two properties are missing, or Claude cannot be reached, the recording is still saved and waits for the next hourly check.
 
 ### Removing old audio
 
