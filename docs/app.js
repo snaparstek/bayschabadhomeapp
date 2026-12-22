@@ -29,7 +29,8 @@
     day: null,        // what the back end says about my week: today, days, tasks, and for an admin people and notDone
     library: null,    // the task library, admins only
     shop: null,       // the shopping screen: stores, products and one week's list (admins only)
-    shopTab: "list"   // list, items (products) or stores
+    shopTab: "list",  // list, items (products) or stores
+    shopStore: store.get("shopStore") || "*"   // the store the list and products are narrowed to on this device, "*" for all
   };
 
   function t(key, vars) {
@@ -601,10 +602,84 @@
     S.form = s ? { oldName: s.name, name: s.name, group: s.group, active: s.active } : { name: "", group: "main", active: true };
     S.sheet = { kind: "store" }; render();
   }
+  // A row that can be swiped (owner, December 22, 2026): right to put the product on the list, left to change its store.
+  // Buttons in the row and a tap on it still work; a swipe that does not go far enough springs back.
+  function swipeRow(cls, content, onRight, onLeft, onTap) {
+    var top = el("div", { class: "row swipe-top " + cls }, content);
+    var box = el("div", { class: "swipe" },
+      el("div", { class: "swipe-under", "aria-hidden": "true" },
+        el("span", { class: "swipe-add" }, onRight ? [icon(ICONS.plus, 18), el("span", { text: t("swipe_add") })] : null),
+        el("span", { class: "swipe-store" }, onLeft ? [el("span", { text: t("swipe_store") }), icon(ICONS.shop, 18)] : null)),
+      top);
+    var x0 = 0, y0 = 0, dx = 0, id = null, mode = "", swiped = false;
+    top.addEventListener("pointerdown", function (e) { if (e.button > 0) return; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; mode = ""; });
+    top.addEventListener("pointermove", function (e) {
+      if (e.pointerId !== id) return;
+      var mx = e.clientX - x0, my = e.clientY - y0;
+      if (!mode) {
+        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.3) { mode = "h"; box.classList.add("dragging"); try { top.setPointerCapture(id); } catch (err) {} }
+        else if (Math.abs(my) > 10) mode = "v";
+      }
+      if (mode !== "h") return;
+      dx = mx;
+      if ((dx > 0 && !onRight) || (dx < 0 && !onLeft)) dx = dx / 4;           // no action that way: it only gives a little
+      dx = Math.max(-150, Math.min(150, dx));
+      top.style.transform = "translateX(" + dx + "px)";
+      box.classList.toggle("go-right", dx > 0);
+      box.classList.toggle("go-left", dx < 0);
+      box.classList.toggle("armed", (dx >= 80 && !!onRight) || (dx <= -80 && !!onLeft));
+    });
+    function end(e) {
+      if (e.pointerId !== id) return;
+      id = null;
+      var was = mode;
+      mode = "";
+      box.classList.remove("dragging", "armed");
+      top.style.transform = "";
+      setTimeout(function () { box.classList.remove("go-right", "go-left"); }, 220);
+      if (was !== "h") return;
+      swiped = true;
+      setTimeout(function () { swiped = false; }, 80);
+      if (dx >= 80 && onRight) onRight(); else if (dx <= -80 && onLeft) onLeft();
+    }
+    top.addEventListener("pointerup", end);
+    top.addEventListener("pointercancel", end);
+    top.addEventListener("click", function (e) { if (swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
+    if (onTap) top.addEventListener("click", function (e) { if (!e.target.closest("button")) onTap(); });
+    return box;
+  }
+  function rowOf(itemId) {
+    var list = (S.shop && S.shop.list) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].item === itemId) return list[i];
+    return null;
+  }
+  function addToWeek(x) {
+    var r = rowOf(x.id);
+    if (r && !r.bought) return;
+    if (r) r.bought = false; else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, notFoundAt: [] });
+    S.note = t("added", { name: itemName(x) }); render();                // show it at once, then tell the back end
+    shopDo("shopAdd", { item: x.id, week: S.shop.week }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+  }
+  function openSwipeStore(x) {
+    var r = rowOf(x.id);
+    S.note = ""; S.form = { store: (r && r.store) || x.store || "" }; S.sheet = { kind: "swipestore", item: x.id }; render();
+  }
+  // Narrow the list and the products to one store, for the store you are going to. Kept on this device.
+  function storeFilter(counts) {
+    var options = [["*", t("all_stores")]];
+    S.shop.stores.forEach(function (s) { if (counts[s.name] != null || S.shopStore === s.name) options.push([s.name, s.name + " · " + (counts[s.name] || 0)]); });
+    if (counts[""] != null || S.shopStore === "") options.push(["", t("needs_store") + " · " + (counts[""] || 0)]);
+    return pills(options, S.shopStore, function (v) { S.shopStore = S.shopStore === v ? "*" : v; store.set("shopStore", S.shopStore); render(); });
+  }
+  function weekSeg(v) {
+    var nextW = isoAdd(v.thisWeek, 7);
+    function week(w, label) { return el("button", { type: "button", "aria-pressed": String(v.week === w), text: label, click: function () { loadShop(w); } }); }
+    return el("div", { class: "seg" }, week(v.thisWeek, t("this_week")), week(nextW, t("next_week") + (v.week !== nextW && v.nextCount ? " · " + v.nextCount : "")));
+  }
   function shopRowEl(r) {
-    var name = itemName(itemOf(r.item));
+    var x = itemOf(r.item), name = itemName(x);
     var sub = [r.quantity, r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : ""].filter(String).join(" · ");
-    return el("div", { class: "row task" + (r.bought ? " is-done" : "") },
+    return swipeRow("task" + (r.bought ? " is-done" : ""), [
       el("button", { class: "tick", type: "button", "aria-label": t(r.bought ? "mark_not_bought" : "mark_bought", { title: name }), click: function () {
         r.bought = !r.bought; render();                                   // show it at once, then tell the back end
         shopDo("shopRow", { id: r.id, op: r.bought ? "bought" : "unbought" });
@@ -612,7 +687,16 @@
       el("div", { class: "grow" }, el("div", { class: "title", text: name }), sub ? el("div", { class: "small quiet", text: sub }) : null),
       el("button", { class: "tick", type: "button", "aria-label": t("more_about", { title: name }), click: function () {
         S.note = ""; S.form = { quantity: r.quantity }; S.sheet = { kind: "shoprow", row: r }; render();
-      } }, icon(ICONS.dots, 22)));
+      } }, icon(ICONS.dots, 22))], null, x ? function () { openSwipeStore(x); } : null);
+  }
+  // A product in the products list or the Add panel: swipe right to put it on the week's list, left to change its store.
+  function productRow(x, sub) {
+    var r = rowOf(x.id), on = r && !r.bought;
+    return swipeRow("", [
+      el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
+      on ? el("span", { class: "tick", "aria-label": t("on_list") }, checkCircle(true))
+        : el("button", { class: "tick", type: "button", "aria-label": t("add_named", { name: itemName(x) }), click: function () { addToWeek(x); } }, icon(ICONS.plus, 22))],
+      function () { addToWeek(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); });
   }
   function shopList(v) {
     var order = v.stores.map(function (s) { return s.name; });
@@ -623,12 +707,14 @@
       groups[k].push(r);
     });
     keys.sort(function (a, b) { return (a !== "") - (b !== "") || order.indexOf(a) - order.indexOf(b); });
-    var nextW = isoAdd(v.thisWeek, 7);
-    function week(w, label) { return el("button", { type: "button", "aria-pressed": String(v.week === w), text: label, click: function () { loadShop(w); } }); }
+    var counts = {};
+    keys.forEach(function (k) { counts[k] = groups[k].filter(function (r) { return !r.bought; }).length; });
+    var shown = keys.filter(function (k) { return S.shopStore === "*" || S.shopStore === k; });
     return [
-      el("div", { class: "seg" }, week(v.thisWeek, t("this_week")), week(nextW, t("next_week") + (v.week !== nextW && v.nextCount ? " · " + v.nextCount : ""))),
-      v.list.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
-      keys.map(function (k) {
+      weekSeg(v),
+      v.list.length ? el("div", { class: "span" }, storeFilter(counts)) : null,
+      shown.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
+      shown.map(function (k) {
         var rows = groups[k].slice().sort(function (a, b) { return (a.bought - b.bought) || bySort(itemOf(a.item) || {}, itemOf(b.item) || {}); });
         return el("section", { class: "card" + (k ? "" : " attention") },
           el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }), el("span", { class: "chip", text: String(rows.filter(function (r) { return !r.bought; }).length) })),
@@ -638,20 +724,25 @@
   }
   function shopItems(v) {
     var q = (S.itemQ || "").trim().toLowerCase();
+    var order = v.stores.map(function (s) { return s.name; });
     var list = v.items.filter(function (x) { return !q || (x.name + " " + x.nameEs).toLowerCase().indexOf(q) > -1; }).sort(bySort);
-    var cats = [];
-    list.forEach(function (x) { if (cats.indexOf(x.category) < 0) cats.push(x.category); });
+    var groups = {}, keys = [], counts = {};
+    list.forEach(function (x) {
+      var k = order.indexOf(x.store) > -1 ? x.store : "";
+      if (!groups[k]) { groups[k] = []; keys.push(k); }
+      groups[k].push(x);
+      if (x.active) counts[k] = (counts[k] || 0) + 1;
+    });
+    keys.sort(function (a, b) { return (a === "") - (b === "") || order.indexOf(a) - order.indexOf(b); });
     return [
+      weekSeg(v),
       el("input", { id: "item-search", class: "span", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.itemQ || "", input: function (e) { S.itemQ = e.target.value; render(); } }),
-      cats.map(function (c) {
-        var rows = list.filter(function (x) { return x.category === c; });
-        return el("section", { class: "card" },
-          el("div", { class: "card-top" }, el("h2", { text: pcat(c) }), el("span", { class: "chip", text: String(rows.length) })),
-          rows.map(function (x) {
-            var sub = [x.store ? x.store + (x.backup ? " → " + x.backup : "") : t("needs_store"), x.everyWeek ? t("every_week") : "", x.active ? "" : t("off")].filter(String).join(" · ");
-            return el("div", { class: "row" },
-              el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
-              el("button", { class: "btn small-btn", type: "button", "aria-label": itemName(x), click: function () { openItem(x); } }, icon(ICONS.dots, 22)));
+      el("div", { class: "span" }, storeFilter(counts)),
+      keys.filter(function (k) { return S.shopStore === "*" || S.shopStore === k; }).map(function (k) {
+        return el("section", { class: "card" + (k ? "" : " attention") },
+          el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }), el("span", { class: "chip", text: String(groups[k].length) })),
+          groups[k].map(function (x) {
+            return productRow(x, [pcat(x.category), x.backup ? t("backup_is", { store: x.backup }) : "", x.everyWeek ? t("every_week") : "", x.active ? "" : t("off")].filter(String).join(" · "));
           }));
       })
     ];
@@ -911,10 +1002,31 @@
           el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { rowOp({ op: "remove" }); } }))
       ];
     }
+    if (sh.kind === "swipestore") {
+      var sx = itemOf(sh.item) || {}, onRow = rowOf(sh.item), pick = S.form.store || "";
+      var setStore = function (always) {
+        if (S.busy) return;
+        if (!pick) { S.note = t("no_such_store"); return render(); }
+        var after = function (j) { if (!j.ok) { S.note = errorText(j); return; } S.sheet = null; S.form = {}; };
+        if (always) {
+          var backup = sx.backup === pick ? sx.store : sx.backup;         // the old main store becomes the backup when they swap
+          shopDo("saveItem", { id: sx.id, name: sx.name, nameEs: sx.nameEs, category: sx.category, store: pick, backup: backup === pick ? "" : (backup || ""), quantity: sx.quantity, everyWeek: sx.everyWeek, active: sx.active }, after);
+        }
+        else if (onRow) shopDo("shopRow", { id: onRow.id, op: "store", store: pick }, after);
+        else shopDo("shopAdd", { item: sx.id, week: S.shop.week, store: pick }, after);
+      };
+      return [
+        el("h2", { text: itemName(sx) }),
+        el("div", { class: "small quiet", text: sx.store ? sx.store + (sx.backup ? " · " + t("backup_is", { store: sx.backup }) : "") : t("needs_store") }),
+        pills(openStores().map(function (n) { return [n, n]; }), pick, function (n) { S.form.store = n; S.note = ""; render(); }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t(S.shop.week === S.shop.thisWeek ? "just_this_week" : "just_next_week"), click: function () { setStore(false); } }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("from_now_on"), click: function () { setStore(true); } }))
+      ];
+    }
     if (sh.kind === "shopadd") {
       var q = (S.form.q || "").trim(), ql = q.toLowerCase();
-      var onList = {};
-      S.shop.list.forEach(function (x) { if (!x.bought) onList[x.item] = 1; });
       var found = S.shop.items.filter(function (x) { return x.active && (!ql || (x.name + " " + x.nameEs).toLowerCase().indexOf(ql) > -1); }).sort(bySort);
       var exact = S.shop.items.some(function (x) { return x.name.toLowerCase() === ql; });
       var lastCat = null;
@@ -926,14 +1038,7 @@
         el("div", null, found.map(function (x) {
           var head = x.category !== lastCat ? el("div", { class: "room", text: pcat(x.category) }) : null;
           lastCat = x.category;
-          return [head, el("div", { class: "row" },
-            el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: x.store || t("needs_store") })),
-            onList[x.id] ? el("span", { class: "tick" }, checkCircle(true))
-              : el("button", { class: "tick", type: "button", "aria-label": t("add_named", { name: itemName(x) }), click: function () {
-                S.note = t("added", { name: itemName(x) });
-                S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, notFoundAt: [] }); render();
-                shopDo("shopAdd", { item: x.id, week: S.shop.week }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
-              } }, icon(ICONS.plus, 22)))];
+          return [head, productRow(x, x.store || t("needs_store"))];
         })),
         el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
       ];

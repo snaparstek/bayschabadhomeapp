@@ -123,6 +123,20 @@ test('adding again what was bought makes it to buy again; a week that is over ta
   assert.strictEqual(call('shopAdd', { item: 'I1' }).error, 'no_such_item');
 });
 
+test('a product can go on this week\'s list at another store, just for this week', () => {
+  const { call, ok, item } = house();
+  const x = item('Bread flour', 'Costco', 'Bingo');
+  assert.strictEqual(call('shopAdd', { item: x, store: 'Nowhere' }).error, 'no_such_store');
+  let v = ok('shopAdd', { item: x, store: 'Bingo' });
+  assert.strictEqual(row(v, x).store, 'Bingo', 'on the list at the store chosen for this week');
+  assert.strictEqual(v.items.find((i) => i.id === x).store, 'Costco', 'its main store does not change');
+  v = ok('shopAdd', { item: x, store: 'Amazon' });
+  assert.strictEqual(v.list.length, 1);
+  assert.strictEqual(row(v, x).store, 'Amazon', 'already on the list: it moves');
+  v = ok('shopAdd', { item: x });
+  assert.strictEqual(row(v, x).store, 'Amazon', 'added again with no store: it stays where it was put');
+});
+
 test('"every week" products go on each week\'s list once', () => {
   const { ok, item } = house();
   const x = item('Seltzer', 'Costco', '', { everyWeek: true });

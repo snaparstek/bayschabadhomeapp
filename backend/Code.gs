@@ -1343,9 +1343,10 @@ function appendShop_(sh, adds, by) {
   appendRows_(sh.t, adds.map(function (a) {
     var id = newId_('B', sh.list.concat(made));
     made.push({ id: id });
-    var row = { id: id, item: a.item.id, quantity: keepText_(a.quantity == null ? a.item.quantity : a.quantity, 30), store: a.item.store,
+    var store = a.store || a.item.store;
+    var row = { id: id, item: a.item.id, quantity: keepText_(a.quantity == null ? a.item.quantity : a.quantity, 30), store: store,
       source: a.source || 'manual', status: 'to buy', 'added by': by || '', week: a.week };
-    sh.list.push({ id: id, item: a.item.id, quantity: cellText_(row.quantity), store: a.item.store, status: 'to buy', week: a.week, notFoundAt: [] });
+    sh.list.push({ id: id, item: a.item.id, quantity: cellText_(row.quantity), store: store, status: 'to buy', week: a.week, notFoundAt: [] });
     return row;
   }));
 }
@@ -1387,16 +1388,24 @@ function shop_(c) {
   return shopView_(week);
 }
 
-/** Puts a product on a week's list, at its main store. Already on it: it is to buy again. */
+/**
+ * Puts a product on a week's list, at its main store, or at another store for that week only (owner, December 22, 2026:
+ * swiping left changes the store "just this week"). Already on it: it is to buy again, and moves to that store if one is given.
+ */
 function shopAdd_(c) {
   var b = c.body, week = weekOf_(b.week) || weekStart_(today_());
   if (week < weekStart_(today_())) return { ok: false, error: 'bad_week' };
   var x = items_().list.filter(function (i) { return i.id === String(b.item || ''); })[0];
   if (!x || !x.active) return { ok: false, error: 'no_such_item' };
+  var at = String(b.store == null ? '' : b.store).trim();
+  if (at && !stores_().list.some(function (s) { return s.active && s.name === at; })) return { ok: false, error: 'no_such_store' };
   var sh = shopping_();
   var on = sh.list.filter(function (r) { return r.week === week && r.item === x.id && r.status !== 'removed'; })[0];
-  if (on) { if (on.status === 'bought') { setCell_(sh.t, on.row, 'status', 'to buy'); setCell_(sh.t, on.row, 'bought on', ''); } }
-  else appendShop_(sh, [{ item: x, week: week, quantity: b.quantity, source: 'manual' }], c.me.id);
+  if (on) {
+    if (on.status === 'bought') { setCell_(sh.t, on.row, 'status', 'to buy'); setCell_(sh.t, on.row, 'bought on', ''); }
+    if (at) setCell_(sh.t, on.row, 'store', at);
+  }
+  else appendShop_(sh, [{ item: x, week: week, quantity: b.quantity, source: 'manual', store: at }], c.me.id);
   return shopView_(week);
 }
 

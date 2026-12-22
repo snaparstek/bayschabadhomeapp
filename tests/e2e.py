@@ -225,7 +225,7 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Add a product").click(); a.locator("#item-name").fill("Sugar")
     a.locator(".sheet .pills").nth(0).get_by_role("button", name="Bingo", exact=True).click()
     a.locator(".sheet .pills").nth(1).get_by_role("button", name="Costco", exact=True).click()
-    a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("Bingo → Costco")).to_be_visible()
+    a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("backup Costco")).to_be_visible()
     a.get_by_role("button", name="List", exact=True).click()
     a.get_by_role("button", name="Add to the list").click(); a.locator(".sheet").get_by_role("button", name="Add Sugar").click()
     expect(a.locator(".sheet").get_by_text("Added: Sugar")).to_be_visible(); a.locator(".sheet").get_by_role("button", name="Done").click()

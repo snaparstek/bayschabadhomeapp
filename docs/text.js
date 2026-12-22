@@ -86,6 +86,8 @@ window.BCH_TEXT = {
     category: "Category",
     who: "Who",
     // shopping (build 27)
+    swipe_add: "Add", swipe_store: "Store", all_stores: "All", on_list: "On the list", backup_is: "backup {store}",
+    just_this_week: "Just this week", just_next_week: "Just next week",
     shopping: "Shopping", shop_list: "List", products: "Products", stores: "Stores",
     add_to_list: "Add to the list", add_product: "Add a product", add_store: "Add a store", search: "Search",
     list_empty: "Nothing on the list", needs_store: "Needs a store", not_at: "Not at {store}",
@@ -218,6 +220,8 @@ window.BCH_TEXT = {
     category: "Categoría",
     who: "Quién",
     // compras (build 27)
+    swipe_add: "Añadir", swipe_store: "Tienda", all_stores: "Todas", on_list: "En la lista", backup_is: "respaldo {store}",
+    just_this_week: "Solo esta semana", just_next_week: "Solo la próxima semana",
     shopping: "Compras", shop_list: "Lista", products: "Productos", stores: "Tiendas",
     add_to_list: "Añadir a la lista", add_product: "Añadir un producto", add_store: "Añadir una tienda", search: "Buscar",
     list_empty: "Nada en la lista", needs_store: "Falta tienda", not_at: "No en {store}",
