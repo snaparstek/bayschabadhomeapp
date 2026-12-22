@@ -65,7 +65,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','saveItem','saveStore']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -214,6 +214,28 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Dov", exact=True).click(); a.get_by_role("button", name="Switch off").click()
     expect(a.get_by_text("That is you")).to_be_visible(); ok("a person can be switched off; an admin cannot switch themselves off")
     a.get_by_role("button", name="Close", exact=True).first.click()
+
+    # --- shopping: stores, a product with a main and a backup store, the week's list split by store
+    a.get_by_role("navigation").get_by_role("button", name="Shopping").click()
+    a.get_by_role("button", name="Stores", exact=True).click()
+    for name in ["Bingo", "Costco"]:
+        a.get_by_role("button", name="Add a store").click(); a.locator("#store-name").fill(name)
+        a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    a.get_by_role("button", name="Products", exact=True).click()
+    a.get_by_role("button", name="Add a product").click(); a.locator("#item-name").fill("Sugar")
+    a.locator(".sheet .pills").nth(0).get_by_role("button", name="Bingo", exact=True).click()
+    a.locator(".sheet .pills").nth(1).get_by_role("button", name="Costco", exact=True).click()
+    a.locator(".sheet").get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("Bingo → Costco")).to_be_visible()
+    a.get_by_role("button", name="List", exact=True).click()
+    a.get_by_role("button", name="Add to the list").click(); a.locator(".sheet").get_by_role("button", name="Add Sugar").click()
+    expect(a.locator(".sheet").get_by_text("Added: Sugar")).to_be_visible(); a.locator(".sheet").get_by_role("button", name="Done").click()
+    expect(a.locator(".card").filter(has_text="Bingo").get_by_text("Sugar")).to_be_visible()
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Not here · try Costco").click()
+    expect(a.locator(".card").filter(has_text="Costco").get_by_text("Not at Bingo")).to_be_visible()
+    a.get_by_role("button", name="Bought: Sugar").click(); expect(a.get_by_role("button", name="Not bought yet: Sugar")).to_be_visible(); shot(a, "22-shopping")
+    a.get_by_role("button", name="More: Sugar").click(); a.locator(".sheet").get_by_role("button", name="Next week").click()
+    expect(a.get_by_role("button", name="Next week · 1")).to_be_visible()
+    ok("shopping: a product has a main and a backup store; the week's list is split by store; not found moves it to the backup store; bought; next week")
 
     # --- no link at all
     s = new_phone(); s.goto(BASE); expect(s.get_by_text("Private link needed")).to_be_visible(); shot(s, "12-closed")

@@ -27,7 +27,9 @@
     form: {},
     kind: "routine",  // which half of the task library is showing: routines or tasks
     day: null,        // what the back end says about my week: today, days, tasks, and for an admin people and notDone
-    library: null     // the task library, admins only
+    library: null,    // the task library, admins only
+    shop: null,       // the shopping screen: stores, products and one week's list (admins only)
+    shopTab: "list"   // list, items (products) or stores
   };
 
   function t(key, vars) {
@@ -52,6 +54,7 @@
       else if (k === "text") node.textContent = v;
       else if (k === "click") node.addEventListener("click", v);
       else if (k === "input") node.addEventListener("input", v);
+      else if (k === "change") node.addEventListener("change", v);
       else if (k === "submit") node.addEventListener("submit", v);
       else if (k === "value") node.value = v;
       else node.setAttribute(k, v === true ? "" : v);
@@ -78,7 +81,10 @@
     people: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20a6.5 6.5 0 0 1 13 0", "M16 4.5a3.5 3.5 0 0 1 0 6.5", "M18 14.5a6.5 6.5 0 0 1 3.5 5.5"],
     back: ["M19 6H9l-5 6 5 6h10z", "M16 9.5l-4 5", "M12 9.5l4 5"],
     home: ["M4 11l8-7 8 7", "M6 10v9h12v-9", "M10 19v-5h4v5"],
-    tasks: ["M9 6h11", "M9 12h11", "M9 18h11", "M4 6l1 1 2-2", "M4 12l1 1 2-2", "M4 18l1 1 2-2"]
+    tasks: ["M9 6h11", "M9 12h11", "M9 18h11", "M4 6l1 1 2-2", "M4 12l1 1 2-2", "M4 18l1 1 2-2"],
+    shop: ["M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z", "M9 8V7a3 3 0 0 1 6 0v1"],
+    dots: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
+    plus: ["M12 5v14", "M5 12h14"]
   };
 
   // ---- talking to the back end
@@ -101,7 +107,8 @@
   function errorText(j) {
     if (!j) return t("no_answer");
     if (j.error === "paused") return t("paused", { n: j.minutes || 15 });
-    var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date"];
+    var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
+      "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week"];
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
   }
 
@@ -549,11 +556,148 @@
         el("button", { class: "btn main-action wide push-down", type: "button", text: t("add_person"), click: function () { S.note = ""; S.form = { role: "member", language: "en" }; S.sheet = { kind: "add" }; render(); } }))
     ];
   }
+
+  // ---- shopping (admins; owner, December 22, 2026): stores, products with a main and a backup store, and each week's list by store
+  var PCATS = ["Produce", "Dairy and eggs", "Meat and fish", "Bread and wraps", "Snacks", "Pantry", "Baking", "Spices", "Sauces and condiments", "Coffee and tea", "Drinks", "Frozen", "Paper and plastic", "Household", "Alcohol"];
+  var STORE_GROUPS = ["main", "secondary", "meat"];
+  function pcatAt(c) { var i = PCATS.indexOf(c); return i < 0 ? 99 : i; }
+  function pcat(c) { var i = PCATS.indexOf(c); return i > -1 ? t("pcat_" + i) : (c || t("pcat_other")); }
+  function isoAdd(iso, n) { var d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function loadShop(week) {
+    return api("shop", { week: week || (S.shop && S.shop.week) || "" }).then(function (j) { if (j.ok) { S.shop = j; render(); } }).catch(function () {});
+  }
+  // Every change answers with the screen as it now stands, for the week being looked at.
+  function shopDo(action, data, after) {
+    var body = { view: S.shop ? S.shop.week : "" };
+    Object.keys(data).forEach(function (k) { body[k] = data[k]; });
+    S.busy = true;
+    return api(action, body).then(function (j) {
+      S.busy = false;
+      if (j.ok) S.shop = j;
+      if (after) after(j); else if (!j.ok) loadShop();
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); loadShop(); });
+  }
+  function itemOf(id) {
+    var list = (S.shop && S.shop.items) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  function itemName(x) { return x ? (S.lang === "es" && x.nameEs ? x.nameEs : x.name) : ""; }
+  function openStores() { return S.shop.stores.filter(function (s) { return s.active; }).map(function (s) { return s.name; }); }
+  function nextStore(r) {               // where "not found here" sends it: the backup store, else the main store, if not tried yet
+    var x = itemOf(r.item) || {}, tried = r.notFoundAt.concat(r.store ? [r.store] : []), open = openStores();
+    return [x.backup, x.store].filter(function (s) { return s && tried.indexOf(s) < 0 && open.indexOf(s) > -1; })[0] || "";
+  }
+  function bySort(a, b) { return (pcatAt(a.category) - pcatAt(b.category)) || itemName(a).localeCompare(itemName(b)); }
+  function openItem(x, name, addTo) {
+    S.note = "";
+    S.form = x ? { id: x.id, name: x.name, nameEs: x.nameEs, category: x.category, store: x.store, backup: x.backup, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active }
+      : { name: name || "", nameEs: "", category: "Pantry", store: "", backup: "", quantity: "", everyWeek: false, active: true, addTo: addTo || "" };
+    S.sheet = { kind: "item" }; render();
+  }
+  function openStore(s) {
+    S.note = "";
+    S.form = s ? { oldName: s.name, name: s.name, group: s.group, active: s.active } : { name: "", group: "main", active: true };
+    S.sheet = { kind: "store" }; render();
+  }
+  function shopRowEl(r) {
+    var name = itemName(itemOf(r.item));
+    var sub = [r.quantity, r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : ""].filter(String).join(" · ");
+    return el("div", { class: "row task" + (r.bought ? " is-done" : "") },
+      el("button", { class: "tick", type: "button", "aria-label": t(r.bought ? "mark_not_bought" : "mark_bought", { title: name }), click: function () {
+        r.bought = !r.bought; render();                                   // show it at once, then tell the back end
+        shopDo("shopRow", { id: r.id, op: r.bought ? "bought" : "unbought" });
+      } }, checkCircle(r.bought)),
+      el("div", { class: "grow" }, el("div", { class: "title", text: name }), sub ? el("div", { class: "small quiet", text: sub }) : null),
+      el("button", { class: "tick", type: "button", "aria-label": t("more_about", { title: name }), click: function () {
+        S.note = ""; S.form = { quantity: r.quantity }; S.sheet = { kind: "shoprow", row: r }; render();
+      } }, icon(ICONS.dots, 22)));
+  }
+  function shopList(v) {
+    var order = v.stores.map(function (s) { return s.name; });
+    var groups = {}, keys = [];
+    v.list.forEach(function (r) {
+      var k = order.indexOf(r.store) > -1 ? r.store : "";
+      if (!groups[k]) { groups[k] = []; keys.push(k); }
+      groups[k].push(r);
+    });
+    keys.sort(function (a, b) { return (a !== "") - (b !== "") || order.indexOf(a) - order.indexOf(b); });
+    var nextW = isoAdd(v.thisWeek, 7);
+    function week(w, label) { return el("button", { type: "button", "aria-pressed": String(v.week === w), text: label, click: function () { loadShop(w); } }); }
+    return [
+      el("div", { class: "seg" }, week(v.thisWeek, t("this_week")), week(nextW, t("next_week") + (v.week !== nextW && v.nextCount ? " · " + v.nextCount : ""))),
+      v.list.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
+      keys.map(function (k) {
+        var rows = groups[k].slice().sort(function (a, b) { return (a.bought - b.bought) || bySort(itemOf(a.item) || {}, itemOf(b.item) || {}); });
+        return el("section", { class: "card" + (k ? "" : " attention") },
+          el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }), el("span", { class: "chip", text: String(rows.filter(function (r) { return !r.bought; }).length) })),
+          rows.map(shopRowEl));
+      })
+    ];
+  }
+  function shopItems(v) {
+    var q = (S.itemQ || "").trim().toLowerCase();
+    var list = v.items.filter(function (x) { return !q || (x.name + " " + x.nameEs).toLowerCase().indexOf(q) > -1; }).sort(bySort);
+    var cats = [];
+    list.forEach(function (x) { if (cats.indexOf(x.category) < 0) cats.push(x.category); });
+    return [
+      el("input", { id: "item-search", class: "span", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.itemQ || "", input: function (e) { S.itemQ = e.target.value; render(); } }),
+      cats.map(function (c) {
+        var rows = list.filter(function (x) { return x.category === c; });
+        return el("section", { class: "card" },
+          el("div", { class: "card-top" }, el("h2", { text: pcat(c) }), el("span", { class: "chip", text: String(rows.length) })),
+          rows.map(function (x) {
+            var sub = [x.store ? x.store + (x.backup ? " → " + x.backup : "") : t("needs_store"), x.everyWeek ? t("every_week") : "", x.active ? "" : t("off")].filter(String).join(" · ");
+            return el("div", { class: "row" },
+              el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
+              el("button", { class: "btn small-btn", type: "button", "aria-label": itemName(x), click: function () { openItem(x); } }, icon(ICONS.dots, 22)));
+          }));
+      })
+    ];
+  }
+  function shopStores(v) {
+    return STORE_GROUPS.map(function (g) {
+      var rows = v.stores.filter(function (s) { return s.group === g; });
+      if (!rows.length) return null;
+      return el("section", { class: "card" },
+        el("div", { class: "card-top" }, el("h2", { text: t("group_" + g) }), el("span", { class: "chip", text: String(rows.length) })),
+        rows.map(function (s) {
+          var n = v.items.filter(function (x) { return x.active && (x.store === s.name || x.backup === s.name); }).length;
+          return el("div", { class: "row" },
+            el("div", { class: "grow" }, el("div", { class: "title", text: s.name }), el("div", { class: "small quiet", text: t("n_products", { n: n }) + (s.active ? "" : " · " + t("off")) })),
+            el("button", { class: "btn small-btn", type: "button", "aria-label": s.name, click: function () { openStore(s); } }, icon(ICONS.dots, 22)));
+        }));
+    });
+  }
+  function shopScreen() {
+    var v = S.shop, tab = S.shopTab || "list";
+    function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.shopTab = id; render(); } }); }
+    var main = tab === "items" ? [t("add_product"), function () { openItem(null); }]
+      : tab === "stores" ? [t("add_store"), function () { openStore(null); }]
+      : [t("add_to_list"), function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "shopadd" }; render(); }];
+    return [
+      header(t("area_Family"), t("shopping")),
+      el("main", { class: "main with-nav" },
+        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: main[0], click: main[1] })),
+        el("div", { class: "seg" }, seg("list", t("shop_list")), seg("items", t("products")), seg("stores", t("stores"))),
+        v ? (tab === "items" ? shopItems(v) : (tab === "stores" ? shopStores(v) : shopList(v))) : null)
+    ];
+  }
+  // Two people can shop at once in different stores: the list refreshes itself while it is open.
+  setInterval(function () {
+    if (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet && !S.busy && document.visibilityState === "visible") loadShop();
+  }, 20000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet) loadShop();
+  });
+
   function goTab(id) {
     S.tab = id;
     if (id === "people") loadPeople();
     if (id === "tasks") loadLibrary();
     if (id === "day") loadDay();
+    if (id === "shop") loadShop();
     render();
   }
   // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
@@ -564,14 +708,14 @@
     }
     return el("div", { class: "topbar" },
       el("div", { class: "brand" }, el("span", { class: "brand-mark" }, icon(ICONS.home, 22)), el("span", { text: t("app") })),
-      admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("tasks", t("tasks")), item("people", t("people"))) : null,
+      admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("tasks", t("tasks")), item("shop", t("shopping")), item("people", t("people"))) : null,
       el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
   }
   function nav() {
     function item(id, label, d) {
       return el("button", { type: "button", "aria-current": S.tab === id ? "page" : false, click: function () { goTab(id); } }, icon(d), el("span", { text: label }));
     }
-    return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("people", t("people"), ICONS.people)));
+    return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("shop", t("shopping"), ICONS.shop), item("people", t("people"), ICONS.people)));
   }
 
   // ---- panels
@@ -741,6 +885,113 @@
           } }))
       ];
     }
+    if (sh.kind === "shoprow") {
+      var r = sh.row, rowName = itemName(itemOf(r.item)), to = nextStore(r);
+      var rowOp = function (data, stay) {
+        if (S.busy) return;
+        data.id = r.id;
+        shopDo("shopRow", data, function (j) {
+          if (!j.ok) { S.note = errorText(j); return; }
+          if (!stay) { S.sheet = null; S.form = {}; }
+        });
+      };
+      return [
+        el("h2", { text: rowName }),
+        el("div", { class: "small quiet", text: [r.store || t("needs_store"), r.notFoundAt.length ? t("not_at", { store: r.notFoundAt.join(", ") }) : ""].filter(String).join(" · ") }),
+        el("button", { class: "btn main-action wide", type: "button", disabled: S.busy, text: t(r.bought ? "not_bought" : "bought"), click: function () { rowOp({ op: r.bought ? "unbought" : "bought" }); } }),
+        r.bought ? null : el("button", { class: "btn wide", type: "button", disabled: S.busy, text: to ? t("not_found_try", { store: to }) : t("not_found"), click: function () { rowOp({ op: "notfound" }); } }),
+        el("label", { text: t("move_to") }),
+        pills(openStores().map(function (n) { return [n, n]; }), r.store, function (n) { if (n !== r.store) rowOp({ op: "store", store: n }); }),
+        el("label", { for: "row-qty", text: t("quantity") }),
+        el("input", { id: "row-qty", type: "text", maxlength: "30", autocomplete: "off", value: S.form.quantity || "", input: function (e) { S.form.quantity = e.target.value; },
+          change: function () { if (S.form.quantity !== r.quantity) { r.quantity = S.form.quantity; rowOp({ op: "quantity", quantity: S.form.quantity }, true); } } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t(S.shop.week === S.shop.thisWeek ? "to_next_week" : "week_after"), click: function () { rowOp({ op: "week", week: isoAdd(S.shop.week, 7) }); } }),
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { rowOp({ op: "remove" }); } }))
+      ];
+    }
+    if (sh.kind === "shopadd") {
+      var q = (S.form.q || "").trim(), ql = q.toLowerCase();
+      var onList = {};
+      S.shop.list.forEach(function (x) { if (!x.bought) onList[x.item] = 1; });
+      var found = S.shop.items.filter(function (x) { return x.active && (!ql || (x.name + " " + x.nameEs).toLowerCase().indexOf(ql) > -1); }).sort(bySort);
+      var exact = S.shop.items.some(function (x) { return x.name.toLowerCase() === ql; });
+      var lastCat = null;
+      return [
+        el("h2", { text: t("add_to_list") }),
+        el("input", { id: "shop-search", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.form.q || "", input: function (e) { S.form.q = e.target.value; S.note = ""; render(); } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        q && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_product", { name: q }), click: function () { openItem(null, q, S.shop.week); } }) : null,
+        el("div", null, found.map(function (x) {
+          var head = x.category !== lastCat ? el("div", { class: "room", text: pcat(x.category) }) : null;
+          lastCat = x.category;
+          return [head, el("div", { class: "row" },
+            el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: x.store || t("needs_store") })),
+            onList[x.id] ? el("span", { class: "tick" }, checkCircle(true))
+              : el("button", { class: "tick", type: "button", "aria-label": t("add_named", { name: itemName(x) }), click: function () {
+                S.note = t("added", { name: itemName(x) });
+                S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, notFoundAt: [] }); render();
+                shopDo("shopAdd", { item: x.id, week: S.shop.week }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+              } }, icon(ICONS.plus, 22)))];
+        })),
+        el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
+      ];
+    }
+    if (sh.kind === "item") {
+      var f = S.form;
+      var names = S.shop.stores.filter(function (s) { return s.active || s.name === f.store || s.name === f.backup; }).map(function (s) { return s.name; });
+      var itemField = function (id, key, label, max) {
+        return [el("label", { for: id, text: label }), el("input", { id: id, type: "text", maxlength: String(max), autocomplete: "off", value: f[key] || "", input: function (e) { f[key] = e.target.value; } })];
+      };
+      return [
+        el("h2", { text: f.id ? f.name : t("add_product") }),
+        itemField("item-name", "name", t("name"), 80),
+        itemField("item-es", "nameEs", t("name_es"), 80),
+        el("label", { text: t("main_store") }),
+        pills(names.map(function (n) { return [n, n]; }), f.store, function (n) { f.store = n; if (f.backup === n) f.backup = ""; render(); }),
+        el("label", { text: t("backup_store") }),
+        pills([["", t("no_store")]].concat(names.filter(function (n) { return n !== f.store; }).map(function (n) { return [n, n]; })), f.backup || "", function (n) { f.backup = n; render(); }),
+        el("label", { text: t("product_kind") }),
+        pills(PCATS.map(function (c, i) { return [c, t("pcat_" + i)]; }), f.category, function (c) { f.category = c; render(); }),
+        itemField("item-qty", "quantity", t("quantity"), 30),
+        el("div", { class: "pills" }, el("button", { type: "button", "aria-pressed": String(!!f.everyWeek), text: t("every_week"), click: function () { f.everyWeek = !f.everyWeek; render(); } })),
+        f.id ? pills([[true, t("switch_on")], [false, t("switch_off")]], f.active, function (a) { f.active = a; render(); }) : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            if (S.busy) return;
+            S.note = "";
+            shopDo("saveItem", { id: f.id || "", name: f.name || "", nameEs: f.nameEs || "", category: f.category, store: f.store, backup: f.backup || "", quantity: f.quantity || "", everyWeek: !!f.everyWeek, active: f.active !== false, addTo: f.addTo || "" }, function (j) {
+              if (!j.ok) { S.note = errorText(j); return; }
+              S.sheet = null; S.form = {};
+            });
+          } }))
+      ];
+    }
+    if (sh.kind === "store") {
+      var sf = S.form;
+      return [
+        el("h2", { text: sf.oldName || t("add_store") }),
+        el("label", { for: "store-name", text: t("name") }),
+        el("input", { id: "store-name", type: "text", maxlength: "40", autocomplete: "off", value: sf.name || "", input: function (e) { sf.name = e.target.value; } }),
+        el("label", { text: t("store_group") }),
+        pills(STORE_GROUPS.map(function (g) { return [g, t("group_" + g)]; }), sf.group, function (g) { sf.group = g; render(); }),
+        sf.oldName ? pills([[true, t("switch_on")], [false, t("switch_off")]], sf.active, function (a) { sf.active = a; render(); }) : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            if (S.busy) return;
+            S.note = "";
+            shopDo("saveStore", { oldName: sf.oldName || "", name: sf.name || "", group: sf.group, active: sf.active !== false }, function (j) {
+              if (!j.ok) { S.note = errorText(j); return; }
+              S.sheet = null; S.form = {};
+            });
+          } }))
+      ];
+    }
     if (sh.kind === "person") {
       var p = sh.person;
       function act(action, data, after) {
@@ -871,7 +1122,7 @@
     else if (S.screen === "pin") parts = [doorPin()];
     else {
       var admin = S.me.role === "admin";
-      parts = [topbar()].concat(admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : dayScreen()));
+      parts = [topbar()].concat(admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : dayScreen())));
       if (admin) parts = parts.concat([nav()], recParts());
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));

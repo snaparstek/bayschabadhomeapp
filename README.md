@@ -39,6 +39,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 
 - `node tests/backend.test.js` runs the back end's sign-in and role checks against stand-ins for Google's services.
 - `node tests/tasks.test.js` runs the task, scheduling and Jewish calendar checks the same way.
+- `node tests/shop.test.js` runs the shopping checks: stores, products, the week's list by store.
 - `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup

@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '15';
+var BUILD = '16';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -47,9 +47,9 @@ var TABS = {
   'Dishes': ['id', 'name en', 'name es', 'course', 'meal types', 'notes'],
   'Dish ingredients': ['dish id', 'item id', 'quantity', 'unit'],
   'Menus': ['id', 'date', 'meal type', 'course', 'dish id', 'for whom'],
-  'Items': ['id', 'name en', 'name es', 'usual store', 'category', 'usual quantity'],
-  'Shopping': ['id', 'item', 'quantity', 'store', 'source', 'source id', 'requested by', 'approval', 'decided by', 'decided at', 'status', 'order id', 'added by', 'bought on'],
-  'Stores': ['name', 'order', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to'],
+  'Items': ['id', 'name en', 'name es', 'usual store', 'category', 'usual quantity', 'backup store', 'every week', 'active'],
+  'Shopping': ['id', 'item', 'quantity', 'store', 'source', 'source id', 'requested by', 'approval', 'decided by', 'decided at', 'status', 'order id', 'added by', 'bought on', 'week', 'not found at'],
+  'Stores': ['name', 'order', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to', 'group', 'active'],
   'Orders': ['id', 'store', 'items', 'email text', 'sent at', 'sent by', 'status'],
   'Messages': ['to', 'channel', 'type', 'content', 'send at', 'sent at', 'status'],
   'Voice notes': ['id', 'from', 'purpose', 'audio file link', 'transcript', 'language', 'processed'],
@@ -119,7 +119,13 @@ var ROUTES = {
   decide:    { who: 'admin',  run: decide_ },
   tasks:     { who: 'admin',  run: tasksList_ },
   saveTask:  { who: 'admin',  run: saveTask_ },
-  notDoneTo: { who: 'admin',  run: setNotDoneTo_ }
+  notDoneTo: { who: 'admin',  run: setNotDoneTo_ },
+  // shopping (build 16): admins only; Maria does not see the shopping list
+  shop:      { who: 'admin',  run: shop_ },
+  shopAdd:   { who: 'admin',  run: shopAdd_ },
+  shopRow:   { who: 'admin',  run: shopRow_ },
+  saveItem:  { who: 'admin',  run: saveItem_ },
+  saveStore: { who: 'admin',  run: saveStore_ }
 };
 
 function doPost(e) {
@@ -1269,5 +1275,246 @@ function turnOffRecordingCleanup() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'deleteOldRecordings') ScriptApp.deleteTrigger(t);
   });
+}
+
+// ---------------------------------------------------------------- shopping (owner, December 22, 2026; build 16)
+/*
+ * Stores, products and each week's shopping list, for admins. A product has a main store and a backup store. The week's
+ * list is split by store. An item on it is bought; or not found, and then it moves to the next store to try (its backup
+ * store, else its main store, else no store); or moved to another store; or pushed to another week. A product marked
+ * "every week" is put on a week's list the first time that week is opened.
+ */
+var STORE_GROUPS = ['main', 'secondary', 'meat'];
+
+function stores_() {
+  var t = table_('Stores', ['name', 'order', 'group', 'active']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], name = String(v[t.col.name] || '').trim();
+    if (!name) continue;
+    var group = String(v[t.col.group] || '').trim().toLowerCase();
+    list.push({ row: r + 1, name: name, order: Number(v[t.col.order]) || 999, group: STORE_GROUPS.indexOf(group) > -1 ? group : 'main',
+      active: String(v[t.col.active]).trim().toLowerCase() !== 'no' });
+  }
+  list.sort(function (a, b) { return a.order - b.order; });
+  return { t: t, list: list };
+}
+function items_() {
+  var t = table_('Items', ['id', 'name en', 'name es', 'usual store', 'backup store', 'category', 'usual quantity', 'every week', 'active']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, name: cellText_(v[t.col['name en']]), nameEs: cellText_(v[t.col['name es']]),
+      store: cellText_(v[t.col['usual store']]), backup: cellText_(v[t.col['backup store']]), category: cellText_(v[t.col.category]),
+      quantity: cellText_(v[t.col['usual quantity']]), everyWeek: cellText_(v[t.col['every week']]).toLowerCase() === 'yes',
+      active: cellText_(v[t.col.active]).toLowerCase() !== 'no' });
+  }
+  return { t: t, list: list };
+}
+function shopping_() {
+  var t = table_('Shopping', ['id', 'item', 'quantity', 'store', 'source', 'status', 'added by', 'bought on', 'week', 'not found at']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, item: cellText_(v[t.col.item]), quantity: cellText_(v[t.col.quantity]), store: cellText_(v[t.col.store]),
+      status: cellText_(v[t.col.status]) || 'to buy', week: cellDate_(v[t.col.week]),
+      notFoundAt: cellText_(v[t.col['not found at']]).split('|').map(function (x) { return x.trim(); }).filter(String) });
+  }
+  return { t: t, list: list };
+}
+/** A cell as text, without the mark that keeps text from being read as a formula, a number or a date. */
+function cellText_(v) { return String(v == null ? '' : v).replace(/^'/, '').trim(); }
+/** Text that the Sheet keeps exactly as typed: "1/2" or "3-4" would otherwise become a date. */
+function keepText_(v, max) {
+  var text = String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
+  return /^[=+\-@]|^\d+\s*[\/.\-]\s*\d/.test(text) ? "'" + text : text;
+}
+function weekOf_(v) { v = String(v == null ? '' : v).slice(0, 10); return isIso_(v) ? weekStart_(v) : ''; }
+
+/** Adds rows to the Shopping tab: each { item, week, quantity, source }. */
+function appendShop_(sh, adds, by) {
+  if (!adds.length) return;
+  var made = [];
+  appendRows_(sh.t, adds.map(function (a) {
+    var id = newId_('B', sh.list.concat(made));
+    made.push({ id: id });
+    var row = { id: id, item: a.item.id, quantity: keepText_(a.quantity == null ? a.item.quantity : a.quantity, 30), store: a.item.store,
+      source: a.source || 'manual', status: 'to buy', 'added by': by || '', week: a.week };
+    sh.list.push({ id: id, item: a.item.id, quantity: cellText_(row.quantity), store: a.item.store, status: 'to buy', week: a.week, notFoundAt: [] });
+    return row;
+  }));
+}
+/** The first time a week that is not over is opened, the "every week" products go on its list. */
+function seedWeek_(c, week, sh, it) {
+  if (week < weekStart_(today_())) return;
+  var seen = [];
+  try { seen = JSON.parse(c.props.getProperty('SHOP_WEEKS') || '[]'); } catch (e) { seen = []; }
+  if (seen.indexOf(week) > -1) return;
+  var on = {};
+  sh.list.forEach(function (r) { if (r.week === week && r.status !== 'removed') on[r.item] = 1; });
+  appendShop_(sh, it.list.filter(function (x) { return x.active && x.everyWeek && !on[x.id]; })
+    .map(function (x) { return { item: x, week: week, source: 'every week' }; }), '');
+  seen.push(week);
+  seen.sort();
+  c.props.setProperty('SHOP_WEEKS', JSON.stringify(seen.slice(-30)));
+}
+/** What the shopping screen shows: the stores, the products, and the list of one week. */
+function shopView_(week) {
+  var st = stores_(), it = items_(), sh = shopping_(), known = {};
+  it.list.forEach(function (x) { known[x.id] = 1; });
+  var next = addDays_(week, 7);
+  return {
+    ok: true, week: week, thisWeek: weekStart_(today_()),
+    stores: st.list.map(function (x) { return { name: x.name, group: x.group, active: x.active }; }),
+    items: it.list.map(function (x) {
+      return { id: x.id, name: x.name, nameEs: x.nameEs, store: x.store, backup: x.backup, category: x.category, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active };
+    }),
+    list: sh.list.filter(function (r) { return r.week === week && r.status !== 'removed' && known[r.item]; }).map(function (r) {
+      return { id: r.id, item: r.item, quantity: r.quantity, store: r.store, bought: r.status === 'bought', notFoundAt: r.notFoundAt };
+    }),
+    nextCount: sh.list.filter(function (r) { return r.week === next && r.status === 'to buy' && known[r.item]; }).length
+  };
+}
+
+function shop_(c) {
+  var week = weekOf_(c.body.week) || weekStart_(today_());
+  seedWeek_(c, week, shopping_(), items_());
+  return shopView_(week);
+}
+
+/** Puts a product on a week's list, at its main store. Already on it: it is to buy again. */
+function shopAdd_(c) {
+  var b = c.body, week = weekOf_(b.week) || weekStart_(today_());
+  if (week < weekStart_(today_())) return { ok: false, error: 'bad_week' };
+  var x = items_().list.filter(function (i) { return i.id === String(b.item || ''); })[0];
+  if (!x || !x.active) return { ok: false, error: 'no_such_item' };
+  var sh = shopping_();
+  var on = sh.list.filter(function (r) { return r.week === week && r.item === x.id && r.status !== 'removed'; })[0];
+  if (on) { if (on.status === 'bought') { setCell_(sh.t, on.row, 'status', 'to buy'); setCell_(sh.t, on.row, 'bought on', ''); } }
+  else appendShop_(sh, [{ item: x, week: week, quantity: b.quantity, source: 'manual' }], c.me.id);
+  return shopView_(week);
+}
+
+/** One item on a list: bought, not bought, not found, another store, another week, how many, or removed. */
+function shopRow_(c) {
+  var b = c.body, sh = shopping_(), thisWeek = weekStart_(today_());
+  var r = sh.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!r || r.status === 'removed') return { ok: false, error: 'no_such_row' };
+  var x = items_().list.filter(function (i) { return i.id === r.item; })[0] || {};
+  var open = stores_().list.filter(function (s) { return s.active; }).map(function (s) { return s.name; });
+  var op = String(b.op || ''), out;
+  if (op === 'bought') { setCell_(sh.t, r.row, 'status', 'bought'); setCell_(sh.t, r.row, 'bought on', today_()); }
+  else if (op === 'unbought') { setCell_(sh.t, r.row, 'status', 'to buy'); setCell_(sh.t, r.row, 'bought on', ''); }
+  else if (op === 'notfound') {
+    var tried = r.notFoundAt.slice();
+    if (r.store && tried.indexOf(r.store) < 0) tried.push(r.store);
+    var to = [x.backup, x.store].filter(function (s) { return s && tried.indexOf(s) < 0 && open.indexOf(s) > -1; })[0] || '';
+    setCell_(sh.t, r.row, 'not found at', keepText_(tried.join(' | '), 200));
+    setCell_(sh.t, r.row, 'store', to);
+    out = to;
+  }
+  else if (op === 'store') {
+    var store = String(b.store == null ? '' : b.store).trim();
+    if (store && open.indexOf(store) < 0) return { ok: false, error: 'no_such_store' };
+    setCell_(sh.t, r.row, 'store', store);
+  }
+  else if (op === 'week') {
+    var week = weekOf_(b.week);
+    if (!week || week < thisWeek) return { ok: false, error: 'bad_week' };
+    var there = sh.list.filter(function (y) { return y !== r && y.week === week && y.item === r.item && y.status !== 'removed'; })[0];
+    if (there) { setCell_(sh.t, r.row, 'status', 'removed'); if (there.status === 'bought') setCell_(sh.t, there.row, 'status', 'to buy'); }
+    else { setCell_(sh.t, r.row, 'week', week); setCell_(sh.t, r.row, 'status', 'to buy'); setCell_(sh.t, r.row, 'bought on', ''); }
+  }
+  else if (op === 'quantity') setCell_(sh.t, r.row, 'quantity', keepText_(b.quantity, 30));
+  else if (op === 'remove') setCell_(sh.t, r.row, 'status', 'removed');
+  else return { ok: false, error: 'bad_op' };
+  var view = shopView_(weekOf_(b.view) || r.week);
+  if (op === 'notfound') view.movedTo = out;
+  return view;
+}
+
+/** Adds or changes a product. Its main and backup stores must be stores in the list. */
+function saveItem_(c) {
+  var b = c.body, it = items_(), st = stores_();
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!name) return { ok: false, error: 'bad_name' };
+  var names = st.list.map(function (s) { return s.name; });
+  var store = String(b.store == null ? '' : b.store).trim(), backup = String(b.backup == null ? '' : b.backup).trim();
+  if ((store && names.indexOf(store) < 0) || (backup && names.indexOf(backup) < 0)) return { ok: false, error: 'no_such_store' };
+  if (backup === store) backup = '';
+  var old = null;
+  if (b.id) {
+    old = it.list.filter(function (i) { return i.id === String(b.id); })[0];
+    if (!old) return { ok: false, error: 'no_such_item' };
+  }
+  if (it.list.some(function (i) { return i !== old && i.name.toLowerCase() === name.toLowerCase(); })) return { ok: false, error: 'item_exists' };
+  var active = b.active !== false, every = !!b.everyWeek;
+  var fields = { 'name en': plain_(name, 80), 'name es': plain_(String(b.nameEs == null ? '' : b.nameEs).replace(/\s+/g, ' ').trim(), 80),
+    'usual store': store, 'backup store': backup, category: plain_(String(b.category == null ? '' : b.category).trim(), 40),
+    'usual quantity': keepText_(b.quantity, 30), 'every week': every ? 'yes' : 'no', active: active ? 'yes' : 'no' };
+  var id;
+  if (old) {
+    id = old.id;
+    Object.keys(fields).forEach(function (k) { setCell_(it.t, old.row, k, fields[k]); });
+  } else {
+    id = newId_('I', it.list);
+    fields.id = id;
+    appendRows_(it.t, [fields]);
+  }
+  var sh = shopping_(), thisWeek = weekStart_(today_()), item = { id: id, store: store, quantity: cellText_(fields['usual quantity']) };
+  if (old && old.store !== store) {
+    // a new main store: what is still to buy there from this week on moves with it, unless it was already moved after not being found
+    sh.list.forEach(function (r) {
+      if (r.item === id && r.status === 'to buy' && r.week >= thisWeek && r.store === old.store && !r.notFoundAt.length) setCell_(sh.t, r.row, 'store', store);
+    });
+  }
+  var weeks = [];
+  if (active && every && !(old && old.everyWeek)) weeks.push(thisWeek);
+  var addTo = weekOf_(b.addTo);
+  if (active && addTo && addTo >= thisWeek && weeks.indexOf(addTo) < 0) weeks.push(addTo);
+  weeks.forEach(function (w) {
+    var on = sh.list.some(function (r) { return r.week === w && r.item === id && r.status !== 'removed'; });
+    if (!on) appendShop_(sh, [{ item: item, week: w, source: w === addTo ? 'manual' : 'every week' }], c.me.id);
+  });
+  if (!active) {
+    sh.list.forEach(function (r) { if (r.item === id && r.status === 'to buy' && r.week >= thisWeek) setCell_(sh.t, r.row, 'status', 'removed'); });
+  }
+  var view = shopView_(weekOf_(b.view) || thisWeek);
+  view.saved = id;
+  return view;
+}
+
+/** Adds or changes a store. A new name is carried to the products and to what is still to buy there. */
+function saveStore_(c) {
+  var b = c.body, st = stores_();
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!name || /^[=+\-@']/.test(name) || name.indexOf('|') > -1) return { ok: false, error: 'bad_name' };
+  var group = STORE_GROUPS.indexOf(String(b.group)) > -1 ? String(b.group) : 'main';
+  var old = null;
+  if (b.oldName) {
+    old = st.list.filter(function (s) { return s.name === String(b.oldName); })[0];
+    if (!old) return { ok: false, error: 'no_such_store' };
+  }
+  if (st.list.some(function (s) { return s !== old && s.name.toLowerCase() === name.toLowerCase(); })) return { ok: false, error: 'store_exists' };
+  var active = b.active !== false;
+  if (old) {
+    setCell_(st.t, old.row, 'name', name);
+    setCell_(st.t, old.row, 'group', group);
+    setCell_(st.t, old.row, 'active', active ? 'yes' : 'no');
+    if (old.name !== name) {
+      var it = items_(), sh = shopping_();
+      it.list.forEach(function (i) {
+        if (i.store === old.name) setCell_(it.t, i.row, 'usual store', name);
+        if (i.backup === old.name) setCell_(it.t, i.row, 'backup store', name);
+      });
+      sh.list.forEach(function (r) { if (r.store === old.name && r.status === 'to buy') setCell_(sh.t, r.row, 'store', name); });
+    }
+  } else {
+    var last = st.list.reduce(function (m, s) { return Math.max(m, s.order < 999 ? s.order : 0); }, 0);
+    appendRows_(st.t, [{ name: name, order: last + 1, group: group, active: 'yes' }]);
+  }
+  return shopView_(weekOf_(b.view) || weekStart_(today_()));
 }
 
