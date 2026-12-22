@@ -358,6 +358,28 @@ test('what was not done goes to an admin: tomorrow or next week; daily tasks are
   assert.ok(hers.some((t) => t.title === 'Daily thing' && t.date === '2026-12-14' && t.status === 'not done'));
 });
 
+test('a weekly task moved to next week comes up only once there; a task that is not weekly is still moved', () => {
+  const { app, admin, helper, task, day, H } = house();
+  task(H, { titleEn: 'Every week', frequency: 'weekly' });
+  task(H, { titleEn: 'Every month', frequency: 'one-time', date: '2026-12-14' });
+  day(helper);
+  app.at('2026-12-20T15:00:00Z');   // Sunday of the next week: last week's were left open
+  const a = day(admin);
+  assert.deepStrictEqual(a.notDone.map((t) => t.title).sort(), ['Every month', 'Every week']);
+  const count = (title, from, to) => { app.at(from + 'T15:00:00Z'); const n = day(helper).tasks.filter((t) => t.title === title && t.date >= from && t.date <= to).length; app.at('2026-12-20T15:00:00Z'); return n; };
+  const weekly = a.notDone.find((t) => t.title === 'Every week'), other = a.notDone.find((t) => t.title === 'Every month');
+  const when = app.post({ action: 'decide', session: admin.session, id: weekly.id, choice: 'week' });
+  assert.strictEqual(when.ok, true);
+  assert.ok(when.date >= '2026-12-27' && when.date <= '2027-01-01', when.date);
+  const moved = app.post({ action: 'decide', session: admin.session, id: other.id, choice: 'week' });
+  assert.ok(moved.date >= '2026-12-27' && moved.date <= '2027-01-01', moved.date);
+  assert.deepStrictEqual(day(admin).notDone, [], 'both have left the list');
+  assert.strictEqual(app.post({ action: 'decide', session: admin.session, id: weekly.id, choice: 'week' }).error, 'no_such_task', 'only once');
+  assert.strictEqual(day(helper).tasks.filter((t) => t.title === 'Every week').length, 1, 'this week: once');
+  assert.strictEqual(count('Every week', '2026-12-27', '2027-01-02'), 1, 'next week: once, not twice');
+  assert.strictEqual(count('Every month', '2026-12-27', '2027-01-02'), 1, 'the other task was moved there');
+});
+
 test('on Friday, "tomorrow" means the next working day', () => {
   const { app, admin, helper, task, day, H } = house('2026-12-17T15:00:00Z');   // Thursday
   task(H, { frequency: 'one-time', date: '2026-12-17' });

@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '16';
+var BUILD = '17';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -925,7 +925,7 @@ function send_(c) {
   return { ok: true };
 }
 
-/** What was not done: the deciding admin moves it to the next working day or to next week. The app picks the lightest day of next week. */
+/** What was not done: the deciding admin moves it to the next working day or to next week. The app picks the lightest day of next week. A weekly task moved to next week is simply left to come again. */
 function decide_(c) {
   var plan = plan_();
   if (!decides_(c, plan)) return fail_('forbidden');
@@ -935,10 +935,13 @@ function decide_(c) {
   if (c.body.choice === 'tomorrow') date = nextWorkDay_(plan.today);
   else if (c.body.choice === 'week') {
     var next = addDays_(plan.week, 7);
-    date = lightest_(workDays_(next, plan.today), loads_(plan.sc, plan.weightOf, next), r.owner) || nextWorkDay_(addDays_(next, -1));
+    // a weekly task is already coming next week by itself: it is not added a second time (owner, December 21, 2026)
+    var weekly = (plan.byTask[r.task] || {}).frequency === 'weekly';
+    var coming = weekly ? plan.sc.list.filter(function (o) { return o !== r && o.task === r.task && o.week === next && o.status === 'open'; })[0] : null;
+    date = coming ? coming.date : lightest_(workDays_(next, plan.today), loads_(plan.sc, plan.weightOf, next), r.owner) || nextWorkDay_(addDays_(next, -1));
   } else return fail_('bad_choice');
   var owner = plan.activePeople[r.owner] ? r.owner : c.me.id;
-  appendRows_(plan.sc.t, [{ id: 'S' + date.replace(/-/g, '') + '-' + (plan.sc.list.length + 1), 'task id': r.task, date: date, week: weekStart_(date), owner: owner, status: 'open', 'carried from': r.id }]);
+  if (!coming) appendRows_(plan.sc.t, [{ id: 'S' + date.replace(/-/g, '') + '-' + (plan.sc.list.length + 1), 'task id': r.task, date: date, week: weekStart_(date), owner: owner, status: 'open', 'carried from': r.id }]);
   setCell_(plan.sc.t, r.row, 'status', 'moved');
   setCell_(plan.sc.t, r.row, 'not-done decision', c.body.choice === 'tomorrow' ? 'tomorrow' : 'next week');
   setCell_(plan.sc.t, r.row, 'decided by', c.me.id);
