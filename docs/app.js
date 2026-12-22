@@ -653,7 +653,7 @@
     top.addEventListener("pointerup", end);
     top.addEventListener("pointercancel", end);
     top.addEventListener("click", function (e) { if (swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
-    if (onTap) top.addEventListener("click", function (e) { if (!e.target.closest("button")) onTap(); });
+    if (onTap) top.addEventListener("click", function (e) { if (!e.target.closest("button, input")) onTap(); });
     return box;
   }
   function rowOf(itemId) {
@@ -666,12 +666,41 @@
     var r = rowOf(x.id);
     if (r && !r.bought) {
       S.shop.list = S.shop.list.filter(function (y) { return y !== r; });
+      delete qtyTyped[x.id];
       S.note = t("taken_off", { name: itemName(x) }); render();               // show it at once, then tell the back end
       return shopDo("shopOff", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
     }
     if (r) { r.bought = false; r.next = false; } else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, next: false, notFoundAt: [] });
     S.note = t("added", { name: itemName(x) }); render();
-    shopDo("shopAdd", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+    adding[x.id] = (adding[x.id] || 0) + 1;
+    shopDo("shopAdd", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } }).then(function () { adding[x.id]--; saveTyped(); });
+  }
+  // How many, typed on a product's row once it is on the list (owner, December 22, 2026: a place for an amount when adding).
+  // What is typed is kept here until it is saved, so the screen redrawing itself (the list refreshes while it is open) loses nothing.
+  var qtyTyped = {}, adding = {};
+  function saveQty(itemId) {
+    if (!(itemId in qtyTyped)) return;
+    var r = rowOf(itemId);
+    if (!r || r.bought || !r.id) {              // not on the list any more, or still on its way there: then it is saved once it has arrived
+      if (!adding[itemId]) delete qtyTyped[itemId];
+      return;
+    }
+    var q = qtyTyped[itemId].trim();
+    delete qtyTyped[itemId];
+    if (q === r.quantity) return;
+    r.quantity = q;
+    shopDo("shopRow", { id: r.id, op: "quantity", quantity: q }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
+  }
+  function saveTyped() {                        // everything typed whose field is no longer being typed in
+    var at = document.activeElement && document.activeElement.id;
+    Object.keys(qtyTyped).forEach(function (id) { if (at !== "qty-" + id) saveQty(id); });
+  }
+  function qtyField(x, r) {
+    var box = el("input", { id: "qty-" + x.id, class: "qty", type: "text", maxlength: "30", autocomplete: "off", enterkeyhint: "done", placeholder: t("quantity"), "aria-label": t("quantity_named", { name: itemName(x) }),
+      value: x.id in qtyTyped ? qtyTyped[x.id] : (r.quantity || ""), input: function (e) { qtyTyped[x.id] = e.target.value; } });
+    box.addEventListener("blur", function () { if (!drawing) saveQty(x.id); });
+    box.addEventListener("keydown", function (e) { if (e.key === "Enter") box.blur(); });
+    return box;
   }
   function openSwipeStore(x) {
     var r = rowOf(x.id);
@@ -720,10 +749,12 @@
       } }, icon(ICONS.dots, 22))], null, x ? function () { openSwipeStore(x); } : null);
   }
   // A product in the products list or the Add panel: swipe right to put it on the list or take it off, left to change its store.
+  // Once it is on the list, its row has a small field for how many.
   function productRow(x, sub) {
     var r = rowOf(x.id), on = !!(r && !r.bought);
     return swipeRow("", [
       el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
+      on ? qtyField(x, r) : null,
       el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x); } },
         on ? checkCircle(true) : icon(ICONS.plus, 22))],
       function () { toggleOnList(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); }, on);
@@ -1315,6 +1346,7 @@
   }
 
   // ---- drawing
+  var drawing = false;                          // true while the screen is being redrawn
   function render() {
     var parts;
     if (S.screen === "loading") parts = [el("div", { class: "splash" },
@@ -1334,10 +1366,13 @@
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));
     }
     var active = document.activeElement && document.activeElement.id;
+    drawing = true;
     root.textContent = "";
     addKid(root, parts);
     Array.prototype.forEach.call(root.querySelectorAll("[data-width]"), function (bar) { bar.style.width = bar.getAttribute("data-width") + "%"; });
     if (active) { var again = document.getElementById(active); if (again && again.focus) again.focus(); }
+    drawing = false;
+    saveTyped();
   }
 
   document.documentElement.lang = S.lang;

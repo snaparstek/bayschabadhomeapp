@@ -243,6 +243,12 @@ with sync_playwright() as p:
 
     milk = a.locator(".swipe").filter(has_text="Milk").locator(".swipe-top")
     drag(a, milk, 120); expect(a.get_by_role("button", name="Take Milk off the list")).to_be_visible()
+    assert a.get_by_label("How many: Sugar").count() == 0, "no place for an amount until the product is on the list"
+    a.get_by_label("How many: Milk").click(); expect(a.locator(".sheet")).to_have_count(0)
+    a.get_by_label("How many: Milk").fill("2 gallons"); a.get_by_label("How many: Milk").press("Enter"); shot(a, "25-how-many")
+    a.get_by_role("button", name="List", exact=True).click(); expect(a.locator(".card").get_by_text("2 gallons")).to_be_visible()
+    a.get_by_role("button", name="Products", exact=True).click(); expect(a.get_by_label("How many: Milk")).to_have_value("2 gallons")
+    ok("a product that is on the list has a place for how many, right on its row")
     drag(a, a.locator(".swipe").filter(has_text="Milk").locator(".swipe-top"), 120); expect(a.get_by_role("button", name="Add Milk")).to_be_visible()
     ok("swiping right puts a product on the list, and swiping right again takes it off")
 
