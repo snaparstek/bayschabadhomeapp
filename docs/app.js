@@ -653,7 +653,7 @@
     top.addEventListener("pointerup", end);
     top.addEventListener("pointercancel", end);
     top.addEventListener("click", function (e) { if (swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
-    if (onTap) top.addEventListener("click", function (e) { if (!e.target.closest("button, input")) onTap(); });
+    if (onTap) top.addEventListener("click", function (e) { if (!e.target.closest("button, input, .qty")) onTap(); });
     return box;
   }
   function rowOf(itemId) {
@@ -675,9 +675,12 @@
     adding[x.id] = (adding[x.id] || 0) + 1;
     shopDo("shopAdd", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } }).then(function () { adding[x.id]--; saveTyped(); });
   }
-  // How many, typed on a product's row once it is on the list (owner, December 22, 2026: a place for an amount when adding).
-  // What is typed is kept here until it is saved, so the screen redrawing itself (the list refreshes while it is open) loses nothing.
+  // How many, on a product's row once it is on the list (owner, December 22, 2026: a place for an amount when adding; then,
+  // the same day: a little wheel of numbers that scrolls up and down, and tapped twice it opens the keyboard).
+  // What is chosen or typed is kept here until it is saved, so the screen redrawing itself (the list refreshes while it is open) loses nothing.
   var qtyTyped = {}, adding = {};
+  var qtyOpen = "";                             // the product whose amount is open for typing
+  var qtyTap = { id: "", at: 0 }, wheelTimer = {}, wheelMoved = 0, WHEEL_MAX = 99;
   function saveQty(itemId) {
     if (!(itemId in qtyTyped)) return;
     var r = rowOf(itemId);
@@ -691,14 +694,79 @@
     r.quantity = q;
     shopDo("shopRow", { id: r.id, op: "quantity", quantity: q }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
   }
-  function saveTyped() {                        // everything typed whose field is no longer being typed in
+  function saveTyped() {                        // everything chosen or typed whose field is no longer being typed in
     var at = document.activeElement && document.activeElement.id;
     Object.keys(qtyTyped).forEach(function (id) { if (at !== "qty-" + id) saveQty(id); });
   }
+  function qtyNow(x, r) { return x.id in qtyTyped ? qtyTyped[x.id] : (r.quantity || ""); }
+  function qtyControl(x, r) { return qtyOpen === x.id ? qtyField(x, r) : qtyWheel(x, r); }
+  // The wheel: an empty place, then 1 to 99. Words after the number ("2 gallons") stay as the number turns; an amount that
+  // is not a plain number ("1/2") sits in the first place.
+  function qtyWheel(x, r) {
+    var now = qtyNow(x, r).trim(), m = /^([1-9]\d?)(?![\d\/.,:\-])(.*)$/.exec(now);
+    var at = m ? +m[1] : 0, rest = m ? m[2] : "", base = m ? "" : now;
+    function valueAt(i) { return i ? (i + rest).slice(0, 30) : base; }
+    var places = [el("div", { class: base ? null : "none", text: base || t("quantity") })];
+    for (var i = 1; i <= WHEEL_MAX; i++) places.push(el("div", { text: valueAt(i) }));
+    var inner = el("div", { id: "qtyw-" + x.id, class: "wheel-in", role: "spinbutton", tabindex: "0", "aria-label": t("quantity_named", { name: itemName(x) }),
+      "aria-valuemin": "0", "aria-valuemax": String(WHEEL_MAX), "aria-valuenow": String(at), "aria-valuetext": now || null, "data-at": String(at) }, places);
+    var wheel = el("div", { class: "qty wheel" }, inner);
+    function place() { return inner.firstChild.offsetHeight || 1; }
+    inner.addEventListener("scroll", function () {
+      if (!inner.isConnected) return;
+      var i = Math.max(0, Math.min(WHEEL_MAX, Math.round(inner.scrollTop / place())));
+      if (i !== at) {
+        at = i;
+        qtyTyped[x.id] = valueAt(i);
+        inner.setAttribute("data-at", String(i)); inner.setAttribute("aria-valuenow", String(i));
+        if (valueAt(i)) inner.setAttribute("aria-valuetext", valueAt(i)); else inner.removeAttribute("aria-valuetext");
+      }
+      if (!(x.id in qtyTyped)) return;
+      wheelMoved = Date.now();                  // saved once the wheel has come to rest
+      clearTimeout(wheelTimer[x.id]);
+      wheelTimer[x.id] = setTimeout(function () { saveQty(x.id); }, 600);
+    });
+    inner.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); return openQty(x, wheel); }
+      var step = e.key === "ArrowUp" ? 1 : (e.key === "ArrowDown" ? -1 : 0);
+      if (!step) return;
+      e.preventDefault();
+      inner.scrollTop = Math.max(0, Math.min(WHEEL_MAX, at + step)) * place();
+    });
+    wheel.addEventListener("click", function () {       // tapped twice: the keyboard
+      var t0 = Date.now();
+      if (qtyTap.id === x.id && t0 - qtyTap.at < 450) { qtyTap = { id: "", at: 0 }; openQty(x, wheel); }
+      else qtyTap = { id: x.id, at: t0 };
+    });
+    return wheel;
+  }
+  function setWheels(scope) {                   // each wheel turned to its amount, once it is on the page
+    Array.prototype.forEach.call(scope.querySelectorAll(".wheel-in"), function (w) { w.scrollTop = (+w.getAttribute("data-at") || 0) * (w.firstChild.offsetHeight || 0); });
+  }
+  function openQty(x, wheel) {
+    var r = rowOf(x.id);
+    if (!r) return;
+    clearTimeout(wheelTimer[x.id]);
+    qtyOpen = x.id;
+    var box = qtyField(x, r);
+    wheel.replaceWith(box);
+    box.focus();
+    try { box.setSelectionRange(box.value.length, box.value.length); } catch (e) {}
+  }
   function qtyField(x, r) {
     var box = el("input", { id: "qty-" + x.id, class: "qty", type: "text", maxlength: "30", autocomplete: "off", enterkeyhint: "done", placeholder: t("quantity"), "aria-label": t("quantity_named", { name: itemName(x) }),
-      value: x.id in qtyTyped ? qtyTyped[x.id] : (r.quantity || ""), input: function (e) { qtyTyped[x.id] = e.target.value; } });
-    box.addEventListener("blur", function () { if (!drawing) saveQty(x.id); });
+      value: qtyNow(x, r), input: function (e) { qtyTyped[x.id] = e.target.value; } });
+    box.addEventListener("blur", function () {
+      if (drawing) return;
+      saveQty(x.id);
+      if (qtyOpen !== x.id) return;
+      qtyOpen = "";                             // typing is over: the wheel again, in the same place
+      var row = rowOf(x.id);
+      if (!row || !box.isConnected) return;
+      var wheel = qtyWheel(x, row);
+      box.replaceWith(wheel);
+      setWheels(wheel);
+    });
     box.addEventListener("keydown", function (e) { if (e.key === "Enter") box.blur(); });
     return box;
   }
@@ -749,12 +817,12 @@
       } }, icon(ICONS.dots, 22))], null, x ? function () { openSwipeStore(x); } : null);
   }
   // A product in the products list or the Add panel: swipe right to put it on the list or take it off, left to change its store.
-  // Once it is on the list, its row has a small field for how many.
+  // Once it is on the list, its row has a small wheel for how many.
   function productRow(x, sub) {
     var r = rowOf(x.id), on = !!(r && !r.bought);
     return swipeRow("", [
       el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
-      on ? qtyField(x, r) : null,
+      on ? qtyControl(x, r) : null,
       el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x); } },
         on ? checkCircle(true) : icon(ICONS.plus, 22))],
       function () { toggleOnList(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); }, on);
@@ -862,7 +930,7 @@
   }
   // Two people can shop at once in different stores: the list refreshes itself while it is open.
   setInterval(function () {
-    if (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet && !S.busy && rec.state !== "recording" && document.visibilityState === "visible") loadShop();
+    if (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet && !S.busy && rec.state !== "recording" && document.visibilityState === "visible" && Date.now() - wheelMoved > 3000) loadShop();
   }, 20000);
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible" && S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "shop" && !S.sheet) loadShop();
@@ -1349,6 +1417,8 @@
   var drawing = false;                          // true while the screen is being redrawn
   function render() {
     var parts;
+    var active = document.activeElement && document.activeElement.id;
+    if (qtyOpen && active !== "qty-" + qtyOpen) qtyOpen = "";
     if (S.screen === "loading") parts = [el("div", { class: "splash" },
       el("img", { class: "splash-icon", src: "home-icon-512.png", alt: "" }),
       el("h1", { text: t("app") }),
@@ -1365,10 +1435,10 @@
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));
     }
-    var active = document.activeElement && document.activeElement.id;
     drawing = true;
     root.textContent = "";
     addKid(root, parts);
+    setWheels(root);
     Array.prototype.forEach.call(root.querySelectorAll("[data-width]"), function (bar) { bar.style.width = bar.getAttribute("data-width") + "%"; });
     if (active) { var again = document.getElementById(active); if (again && again.focus) again.focus(); }
     drawing = false;

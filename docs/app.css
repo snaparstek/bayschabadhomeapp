@@ -195,6 +195,13 @@ input[type="date"] { width: 100%; height: 48px; border-radius: 14px; border: 1px
 .card.later { border-style: dashed; border-color: var(--mid); }
 .inline-add { display: flex; gap: 8px; }
 .inline-add input { flex: 1; min-width: 0; }
-/* how many, on a product's row once it is on the list (December 22, 2026) */
-.row input.qty { flex: none; width: 96px; height: 40px; padding: 0 8px; text-align: center; }
+/* how many, on a product's row once it is on the list: a little wheel of numbers that scrolls up and down; tapped twice, it opens for typing (December 22, 2026) */
+.row input.qty { flex: none; width: 96px; height: 48px; padding: 0 8px; text-align: center; font-weight: 700; }
 .row input.qty::placeholder { font-size: 14px; color: var(--muted); opacity: .75; }
+.row .qty.wheel { flex: none; width: 96px; height: 48px; border-radius: 14px; border: 1px solid var(--mid); background: #FFFFFF; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.row .qty.wheel:has(.wheel-in:focus-visible) { outline: 3px solid var(--mid); outline-offset: 2px; }
+.wheel-in { height: 100%; padding: 13px 0; overflow-y: scroll; scroll-snap-type: y mandatory; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; outline: 0;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .1) 0, #000 40%, #000 60%, rgba(0, 0, 0, .1) 100%); mask-image: linear-gradient(180deg, rgba(0, 0, 0, .1) 0, #000 40%, #000 60%, rgba(0, 0, 0, .1) 100%); }
+.wheel-in::-webkit-scrollbar { display: none; }
+.wheel-in > div { height: 20px; line-height: 20px; padding: 0 8px; scroll-snap-align: center; text-align: center; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wheel-in > .none { font-size: 14px; font-weight: 400; color: var(--muted); opacity: .75; }
