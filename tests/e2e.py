@@ -159,12 +159,17 @@ with sync_playwright() as p:
     ok("a task sent for today lands on her phone, and she marks her own work done")
 
     clock("2026-12-15T15:00:00Z")   # the next morning: the library books were not returned
-    a.reload(); expect(a.get_by_role("heading", name="Not done")).to_be_visible(); shot(a, "18-not-done")
-    card = a.locator("section.attention")
+    # what someone else left undone is not on the admin's day: it waits under their own tasks, closed until tapped
+    a.reload(); fold = a.get_by_role("button", name="Not done by others"); expect(fold).to_be_visible(); expect(fold).to_have_attribute("aria-expanded", "false")
+    expect(a.get_by_role("heading", name="Not done")).to_have_count(0); expect(a.locator("section.attention")).to_have_count(0)
+    expect(a.get_by_text("Return the library books")).to_have_count(0); expect(a.get_by_role("button", name="Tomorrow")).to_have_count(0); shot(a, "18-not-done-closed")
+    assert a.evaluate("(() => { const all = [...document.querySelectorAll('main > *')]; return all.indexOf(document.querySelector('section.others')) === all.length - 1; })()"), "it sits under the tasks"
+    fold.click(); expect(fold).to_have_attribute("aria-expanded", "true"); shot(a, "18-not-done")
+    card = a.locator("section.others")
     expect(card.get_by_text("Return the library books")).to_be_visible(); expect(card.get_by_text("Call 2 Shabbos guests")).to_have_count(0)
     expect(card.get_by_text("Fix the gate")).to_have_count(0); expect(a.get_by_role("button", name="Mark done: Fix the gate")).to_be_visible()
     card.get_by_role("button", name="Tomorrow").click()
-    expect(a.get_by_role("heading", name="Not done")).to_have_count(0)
+    expect(a.get_by_role("button", name="Not done by others")).to_have_count(0)
     moved = [r for r in state()["schedule"][1:] if r[11]]
     assert len(moved) == 1 and moved[0][2] == "2026-12-16", moved
     m.reload(); expect(m.get_by_role("heading", name="Sin hacer")).to_have_count(0)

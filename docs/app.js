@@ -341,22 +341,35 @@
       withCategory ? el("span", { class: "small quiet", text: t("cat_" + task.category) }) : null,
       S.me.role === "admin" && task.status === "open" ? el("button", { class: "tick", type: "button", "aria-label": t("send_label", { title: task.title }), click: function () { S.note = ""; S.form = { mode: "today" }; S.sheet = { kind: "send", task: task }; render(); } }, icon(["M4 12h14", "M13 6l6 6-6 6"], 20)) : null);
   }
+  // My day is a person's own tasks (owner, December 27, 2026). What an admin left undone themselves is still asked about at the top;
+  // what other people left undone waits under the admin's tasks, closed until it is tapped.
+  var othersOpen = false;
+  function notDoneRow(item) {
+    function choose(choice) {
+      S.day.notDone = S.day.notDone.filter(function (x) { return x !== item; }); render();
+      api("decide", { id: item.id, choice: choice }).then(loadDay).catch(loadDay);
+    }
+    return el("div", { class: "row wrap" + (isBlue(item.area) ? " blue" : "") },
+      el("div", { class: "grow" }, el("div", { class: "title", text: item.title }), el("div", { class: "small quiet", text: item.who + " · " + withHeb(niceDate(item.date, { weekday: "long" }), item.date) })),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn small-btn" + (item.suggest === "tomorrow" ? " main-action" : ""), type: "button", text: t("tomorrow"), click: function () { choose("tomorrow"); } }),
+        el("button", { class: "btn small-btn" + (item.suggest === "week" ? " main-action" : ""), type: "button", text: t("next_week"), click: function () { choose("week"); } })));
+  }
+  function isMine(item) { return item.who === S.me.name; }
   function notDoneCard() {
-    var list = (S.day && S.day.notDone) || [];
+    var list = ((S.day && S.day.notDone) || []).filter(isMine);
     if (!list.length) return null;
-    var card = el("section", { class: "card attention span" }, el("div", { class: "card-top" }, el("h2", { text: t("not_done") }), el("span", { class: "chip", text: String(list.length) })));
-    list.forEach(function (item) {
-      function choose(choice) {
-        S.day.notDone = S.day.notDone.filter(function (x) { return x !== item; }); render();
-        api("decide", { id: item.id, choice: choice }).then(loadDay).catch(loadDay);
-      }
-      card.appendChild(el("div", { class: "row wrap" + (isBlue(item.area) ? " blue" : "") },
-        el("div", { class: "grow" }, el("div", { class: "title", text: item.title }), el("div", { class: "small quiet", text: item.who + " · " + withHeb(niceDate(item.date, { weekday: "long" }), item.date) })),
-        el("div", { class: "btn-row" },
-          el("button", { class: "btn small-btn" + (item.suggest === "tomorrow" ? " main-action" : ""), type: "button", text: t("tomorrow"), click: function () { choose("tomorrow"); } }),
-          el("button", { class: "btn small-btn" + (item.suggest === "week" ? " main-action" : ""), type: "button", text: t("next_week"), click: function () { choose("week"); } }))));
-    });
-    return card;
+    return el("section", { class: "card attention span" }, el("div", { class: "card-top" }, el("h2", { text: t("not_done") }), el("span", { class: "chip", text: String(list.length) })),
+      list.map(notDoneRow));
+  }
+  function othersCard() {
+    var list = ((S.day && S.day.notDone) || []).filter(function (x) { return !isMine(x); });
+    if (!list.length) return null;
+    return el("section", { class: "card others span" },
+      el("button", { class: "card-top fold", type: "button", "aria-expanded": String(othersOpen), click: function () { othersOpen = !othersOpen; render(); } },
+        el("span", { class: "fold-title", text: t("not_done_others") }),
+        el("span", { class: "fold-end" }, el("span", { class: "chip", text: String(list.length) }), icon([othersOpen ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"], 20))),
+      othersOpen ? list.map(notDoneRow) : null);
   }
   // Rooms (owner, December 16, 2026): inside a category, tasks are divided by room. A person reading Spanish gets the usual rooms in Spanish.
   var ROOMS_ES = { "living room": "Sala", "kitchen": "Cocina", "dining room": "Comedor", "bathroom": "Baño", "bedroom": "Dormitorio", "master bedroom": "Dormitorio principal",
@@ -438,7 +451,8 @@
       el("main", { class: "main" + (S.me.role === "admin" ? " with-nav" : "") },
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
         S.day ? notDoneCard() : null,
-        S.day ? (S.span === "today" ? todayCards() : weekCards()) : null)
+        S.day ? (S.span === "today" ? todayCards() : weekCards()) : null,
+        S.day ? othersCard() : null)
     ];
   }
 
