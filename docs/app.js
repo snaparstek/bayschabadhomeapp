@@ -114,7 +114,7 @@
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
       "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
       "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template",
-      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind"];
+      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind", "empty_list", "bad_prep"];
     if (j.error === "day_off") return t("day_off_err");
     if (/^missing_/.test(j.error || "")) return t("missing");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
@@ -362,6 +362,7 @@
       el("div", { class: "grow" }, el("div", { class: "title", text: task.title }),
         (task.steps || []).length ? el("ul", { class: "steps" }, task.steps.map(function (x) { return el("li", { text: x }); })) : null),
       task.urgency === "urgent" ? el("span", { class: "tag", text: t("urgent") }) : null,
+      (task.setups || []).length ? el("button", { class: "tick", type: "button", "aria-label": t("see_setup", { title: task.title }), click: function () { showSetups(task); } }, icon(["M4 8h3l2-3h6l2 3h3v11H4z", "M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"], 20)) : null,
       withCategory ? el("span", { class: "small quiet", text: t("cat_" + task.category) }) : null,
       S.me.role === "admin" && task.status === "open" ? el("button", { class: "tick", type: "button", "aria-label": t("send_label", { title: task.title }), click: function () { S.note = ""; S.form = { mode: "today" }; S.sheet = { kind: "send", task: task }; render(); } }, icon(["M4 12h14", "M13 6l6 6-6 6"], 20)) : null);
   }
@@ -626,14 +627,138 @@
     ];
   }
 
+  // ---- trips, events, setups and lists for others (admins; build 38, from the plan)
+  var PLAN_KINDS = { trips: "trips", events: "events", setups: "setups", lists: "outLists" };
+  function loadPlan(kind) {
+    return api(PLAN_KINDS[kind], {}).then(function (j) { if (j.ok && (S.famKind || "") === kind) { S.plan = j; render(); } }).catch(function () {});
+  }
+  function planDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, data).then(function (j) {
+      S.busy = false;
+      if (j.ok && (j.trips || j.events || j.setups || j.lists)) S.plan = j;
+      if (after) after(j); else if (!j.ok) S.note = errorText(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  function xBtn(label, fn) { return el("button", { class: "tick", type: "button", "aria-label": label, disabled: S.busy, click: fn }, icon(["M6 6l12 12", "M18 6L6 18"], 18)); }
+  function planView(kind) {
+    var v = S.plan;
+    if (!v) return null;
+    if (kind === "trips") return S.tripOpen ? tripView(v) : v.trips.map(function (tr) {
+      var packed = tr.items.filter(function (i) { return i.packed; }).length;
+      return el("button", { class: "card plain-card-btn span", type: "button", click: function () { S.tripOpen = tr.id; render(); } },
+        el("div", { class: "title", text: tr.name }), el("div", { class: "small quiet", text: [rangeText(tr.from, tr.to), t("n_of_m_packed", { n: packed, m: tr.items.length })].join(" · ") }));
+    });
+    if (kind === "events") return v.events.map(function (e) {
+      return el("button", { class: "card plain-card-btn span", type: "button", click: function () { openEvent(e); } },
+        el("div", { class: "title", text: e.name }), el("div", { class: "small quiet", text: [niceDate(e.date, { weekday: "short", month: "short", day: "numeric" }), optName(e.type), e.prep.length ? t("n_prep", { n: e.prep.length }) : ""].filter(String).join(" · ") }));
+    });
+    if (kind === "setups") return v.setups.map(function (s) {
+      return el("button", { class: "card plain-card-btn span", type: "button", click: function () { openSetup(s); } },
+        el("div", { class: "title", text: named({ name: s.title, nameEs: s.titleEs }) }), el("div", { class: "small quiet", text: [s.room, s.tasks.length ? t("n_tasks", { n: s.tasks.length }) : ""].filter(String).join(" · ") }));
+    });
+    return v.lists.map(function (l) {
+      return el("button", { class: "card plain-card-btn span", type: "button", click: function () { openOutList(l); } },
+        el("div", { class: "title", text: l.title }), el("div", { class: "small quiet", text: [l.forWhom, t("n_lines", { n: l.lines.length }), l.template ? t("template") : ""].filter(String).join(" · ") }));
+    });
+  }
+  function planAdd(kind) {
+    S.note = "";
+    if (kind === "trips") { S.form = { name: "", from: "", to: "", who: [], start: "" }; S.sheet = { kind: "trip" }; }
+    else if (kind === "events") openEvent(null);
+    else if (kind === "setups") openSetup(null);
+    else openOutList(null);
+    render();
+  }
+  function tripView(v) {
+    var tr = v.trips.filter(function (x) { return x.id === S.tripOpen; })[0];
+    if (!tr) { S.tripOpen = null; return null; }
+    var people = [{ id: "", name: t("everyone") }].concat(v.people.filter(function (p) { return tr.who.indexOf(p.id) > -1; }));
+    var f = S.packForm || (S.packForm = { item: "", person: "", quantity: "", toTemplate: false });
+    return [
+      el("button", { class: "btn small-btn span back", type: "button", text: "‹ " + t("k_trips"), click: function () { S.tripOpen = null; render(); } }),
+      el("section", { class: "card span" }, el("h2", { text: tr.name }), el("div", { class: "small quiet", text: rangeText(tr.from, tr.to) + (tr.template ? " · " + tr.template : "") })),
+      people.map(function (p) {
+        var mine = tr.items.filter(function (i) { return i.person === p.id || (!p.id && people.every(function (q) { return q.id !== i.person; })); });
+        if (!mine.length) return null;
+        return el("section", { class: "card span" }, el("div", { class: "card-top" }, el("h2", { text: p.name }), el("span", { class: "chip", text: mine.filter(function (i) { return i.packed; }).length + "/" + mine.length })),
+          mine.map(function (i) {
+            return el("div", { class: "row" },
+              el("button", { class: "tick", type: "button", "aria-label": t(i.packed ? "unpack" : "pack", { item: i.item }), disabled: S.busy, click: function () { planDo("packLine", { op: "packed", id: i.id, packed: !i.packed }); } }, checkCircle(i.packed)),
+              el("span", { class: "grow" + (i.packed ? " quiet" : ""), text: i.item + (i.quantity ? " · " + i.quantity : "") }),
+              xBtn(t("remove_item", { item: i.item }), function () { planDo("packLine", { op: "remove", id: i.id }); }));
+          }));
+      }),
+      el("section", { class: "card span" },
+        el("label", { for: "pack-item", text: t("add_item") }),
+        el("input", { id: "pack-item", type: "text", maxlength: "80", autocomplete: "off", value: f.item, input: function (e) { f.item = e.target.value; } }),
+        pills(people.map(function (p) { return [p.id, p.name]; }), f.person, function (id) { f.person = id; render(); }),
+        tr.template ? pills([[false, t("this_trip_only")], [true, t("also_template", { name: tr.template })]], f.toTemplate, function (x) { f.toTemplate = x; render(); }) : null,
+        el("button", { class: "btn main-action wide", type: "button", disabled: S.busy, text: t("add"), click: function () {
+          planDo("packLine", { op: "add", trip: tr.id, item: f.item, person: f.person, toTemplate: f.toTemplate }, function (j) { if (j.ok) f.item = ""; else S.note = errorText(j); });
+        } })),
+      tr.items.length ? el("button", { class: "btn wide span", type: "button", text: t("save_template"), click: function () { S.note = ""; S.form = { name: tr.template || "" }; S.sheet = { kind: "tripTemplate", trip: tr.id }; render(); } }) : null
+    ];
+  }
+  function openEvent(e) {
+    S.note = "";
+    S.form = e ? { id: e.id, name: e.name, date: e.date, type: e.type || "we host", place: e.place, gift: e.gift, prep: e.prep.map(function (p) { return { title: p.title, days: p.days, owner: p.owner }; }), template: "" }
+      : { id: "", name: "", date: "", type: "we host", place: "", gift: false, prep: [], template: "" };
+    S.sheet = { kind: "event" }; render();
+  }
+  function openSetup(s) {
+    S.note = ""; S.photo = null;
+    S.form = s ? { id: s.id, title: s.title, titleEs: s.titleEs, room: s.room, note: s.note, noteEs: s.noteEs, tasks: s.tasks.slice(), q: "" } : { id: "", title: "", titleEs: "", room: "", note: "", noteEs: "", tasks: [], q: "" };
+    S.sheet = { kind: "setup" }; render();
+    if (s) api("setupPhoto", { id: s.id }).then(function (j) { if (j.ok && S.sheet && S.sheet.kind === "setup" && S.form.id === s.id) { S.photo = j.photo; render(); } }).catch(function () {});
+  }
+  function openOutList(l) {
+    S.note = "";
+    S.form = l ? { id: l.id, title: l.title, forWhom: l.forWhom, language: l.language, opening: l.opening, closing: l.closing, template: l.template, lines: l.lines.map(function (x) { return { heading: x.heading, source: x.source, text: x.text }; }), add: "", from: "" }
+      : { id: "", title: "", forWhom: "", language: "en", opening: "", closing: "", template: false, lines: [], add: "", from: "" };
+    S.sheet = { kind: "outlist" }; render();
+    if (!S.sources) api("listSources", {}).then(function (j) { if (j.ok) { S.sources = j; render(); } }).catch(function () {});
+  }
+  function listText(f) {
+    var out = [], last = null;
+    if (f.opening) out.push(f.opening, "");
+    f.lines.forEach(function (x) {
+      if (x.heading && x.heading !== last) { if (out.length && out[out.length - 1] !== "") out.push(""); out.push(x.heading); }
+      last = x.heading || last;
+      out.push("• " + x.text);
+    });
+    if (f.closing) out.push("", f.closing);
+    return out.join("\n");
+  }
+  // A photo for a setup, made smaller on the phone (longest side 1000 pixels) before it is sent.
+  function shrinkBig(file, done) {
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement("canvas");
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); done(c.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); done(""); };
+    img.src = url;
+  }
+  function showSetups(task) {
+    S.note = ""; S.sheet = { kind: "seesetup", shots: [] }; render();
+    task.setups.forEach(function (id) {
+      api("setupPhoto", { id: id }).then(function (j) { if (j.ok && S.sheet && S.sheet.kind === "seesetup") { S.sheet.shots.push(j); render(); } }).catch(function () {});
+    });
+  }
+
   // ---- house and family lists (admins; build 37, from the plan): appointments, returns, dates, school, renewals, contacts, the manual
-  var FAM_KINDS = ["appointments", "returns", "dates", "school", "renewals", "contacts", "manual"];
+  var FAM_KINDS = ["appointments", "returns", "dates", "school", "renewals", "trips", "events", "setups", "lists", "contacts", "manual"];
   var HEB_MONTHS = ["tishrei", "cheshvan", "kislev", "teves", "shevat", "adar", "adar i", "adar ii", "nissan", "iyar", "sivan", "tammuz", "av", "elul"];
   function slug(x) { return String(x).replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); }
   function optName(o) { return t("o_" + slug(o)); }
   function fieldName(kind, key) { return t("f_" + key); }
   function loadFamily() {
     var kind = S.famKind || "appointments";
+    if (PLAN_KINDS[kind]) return loadPlan(kind);
     return api("records", { kind: kind }).then(function (j) { if (j.ok && j.kind === (S.famKind || "appointments")) { S.family = j; render(); } }).catch(function () {});
   }
   function famDo(action, data, after) {
@@ -667,15 +792,17 @@
   function familyScreen() {
     var v = S.family, kind = S.famKind || "appointments";
     var bar = el("div", { class: "pills tiny scroll" });
-    FAM_KINDS.forEach(function (k) { bar.appendChild(el("button", { type: "button", "aria-pressed": String(k === kind), text: t("k_" + k), click: function () { S.famKind = k; S.family = null; S.note = ""; render(); loadFamily(); } })); });
+    FAM_KINDS.forEach(function (k) { bar.appendChild(el("button", { type: "button", "aria-pressed": String(k === kind), text: t("k_" + k), click: function () { S.famKind = k; S.family = null; S.plan = null; S.tripOpen = null; S.note = ""; render(); loadFamily(); } })); });
     var done = { returns: "o_returned", appointments: "o_done", renewals: "renewed" }[kind];
     return [
       header(t("area_Family"), t("family_lists")),
       el("main", { class: "main with-nav" },
         el("div", { class: "span" }, bar),
-        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: t("add_" + kind), click: function () { openRecord(null); } })),
+        PLAN_KINDS[kind] && S.tripOpen ? null : el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: PLAN_KINDS[kind] ? !S.plan : !v, text: t("add_" + kind),
+          click: function () { if (PLAN_KINDS[kind]) planAdd(kind); else openRecord(null); } })),
         S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
-        v && v.kind === kind && v.list.length ? el("section", { class: "card span" }, v.list.map(function (r) {
+        PLAN_KINDS[kind] ? planView(kind) : null,
+        !PLAN_KINDS[kind] && v && v.kind === kind && v.list.length ? el("section", { class: "card span" }, v.list.map(function (r) {
           var open = !(r.status === "done" || r.status === "returned");
           return el("div", { class: "row" + (open ? "" : " quiet") },
             el("button", { class: "grow plain-text", type: "button", click: function () { openRecord(r); } },
@@ -1944,6 +2071,154 @@
               }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
           } }))
       ];
+    }
+    if (sh.kind === "trip") {
+      var tf = S.form, tv = S.plan;
+      var whoBox = el("div", { class: "pills" });
+      tv.people.forEach(function (p) { whoBox.appendChild(el("button", { type: "button", "aria-pressed": String(tf.who.indexOf(p.id) > -1), text: p.name, click: function () { var at = tf.who.indexOf(p.id); if (at > -1) tf.who.splice(at, 1); else tf.who.push(p.id); render(); } })); });
+      return [el("h2", { text: t("add_trips") }),
+        el("label", { for: "trip-name", text: t("name") }), el("input", { id: "trip-name", type: "text", maxlength: "60", autocomplete: "off", value: tf.name, input: function (e) { tf.name = e.target.value; } }),
+        el("label", { for: "trip-from", text: t("from_day") }), el("input", { id: "trip-from", type: "date", value: tf.from, input: function (e) { tf.from = e.target.value; } }),
+        el("label", { for: "trip-to", text: t("to_day") }), el("input", { id: "trip-to", type: "date", value: tf.to, input: function (e) { tf.to = e.target.value; } }),
+        el("div", { class: "room", text: t("who_is_going") }), whoBox,
+        el("div", { class: "room", text: t("start_from") }),
+        pills([["", t("empty_list")], ["last", t("last_trip")]].concat(tv.templates.map(function (n) { return ["tpl:" + n, n]; })), tf.start, function (x) { tf.start = x; render(); }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" }, el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            planDo("saveTrip", { name: tf.name, from: tf.from, to: tf.to, who: tf.who, fromLast: tf.start === "last", template: tf.start.indexOf("tpl:") === 0 ? tf.start.slice(4) : "" },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; S.tripOpen = j.saved; } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "tripTemplate" || sh.kind === "eventTemplate") {
+      var nf = S.form;
+      return [el("h2", { text: t("save_template") }),
+        el("label", { for: "tpl-n", text: t("name") }), el("input", { id: "tpl-n", type: "text", maxlength: "60", autocomplete: "off", value: nf.name, input: function (e) { nf.name = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" }, el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            planDo(sh.kind === "tripTemplate" ? "saveTripTemplate" : "saveEventTemplate", sh.kind === "tripTemplate" ? { trip: sh.trip, name: nf.name } : { event: sh.event, name: nf.name },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; S.note = t("saved"); } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "event") {
+      var ef = S.form, ev = S.plan;
+      return [el("h2", { text: ef.id ? ef.name : t("add_events") }),
+        el("label", { for: "ev-name", text: t("name") }), el("input", { id: "ev-name", type: "text", maxlength: "80", autocomplete: "off", value: ef.name, input: function (e) { ef.name = e.target.value; } }),
+        el("label", { for: "ev-date", text: t("f_date") }), el("input", { id: "ev-date", type: "date", value: ef.date, input: function (e) { ef.date = e.target.value; } }),
+        pills([["we host", t("o_we_host")], ["we attend", t("o_we_attend")]], ef.type, function (x) { ef.type = x; render(); }),
+        el("label", { for: "ev-place", text: t("f_place") }), el("input", { id: "ev-place", type: "text", maxlength: "120", autocomplete: "off", value: ef.place, input: function (e) { ef.place = e.target.value; } }),
+        el("div", { class: "room", text: t("f_gift") }), pills([[true, t("yes")], [false, t("no")]], ef.gift, function (x) { ef.gift = x; render(); }),
+        !ef.id && ev.templates.length ? el("div", { class: "room", text: t("start_from") }) : null,
+        !ef.id && ev.templates.length ? pills([["", t("empty_list")]].concat(ev.templates.map(function (n) { return [n, n]; })), ef.template, function (x) { ef.template = x; ef.prep = []; render(); }) : null,
+        el("div", { class: "room", text: t("preparation") }),
+        ef.prep.map(function (p, i) {
+          return el("div", { class: "step-edit" },
+            el("div", { class: "step-line" },
+              el("input", { id: "prep-" + i, type: "text", maxlength: "120", autocomplete: "off", "aria-label": t("prep_n", { n: i + 1 }), value: p.title, input: function (e) { p.title = e.target.value; } }),
+              xBtn(t("remove_item", { item: p.title || String(i + 1) }), function () { ef.prep.splice(i, 1); render(); })),
+            el("div", { class: "every" }, el("input", { id: "prep-d-" + i, type: "number", inputmode: "numeric", min: "0", max: "120", "aria-label": t("days_before_n", { n: i + 1 }), value: String(p.days), input: function (e) { p.days = e.target.value; } }),
+              el("span", { class: "small quiet", text: t("days_before") })),
+            pills([["", t("me")]].concat(ev.members.map(function (m) { return [m.id, m.name]; })), p.owner || "", function (x) { p.owner = x; render(); }));
+        }),
+        el("button", { class: "btn wide", type: "button", text: t("add_prep"), click: function () { ef.prep.push({ title: "", days: 1, owner: "" }); render(); } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          ef.id ? el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { planDo("removeEvent", { id: ef.id }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } }); } }) : el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            planDo("saveEvent", { id: ef.id, name: ef.name, date: ef.date, type: ef.type, place: ef.place, gift: ef.gift, template: ef.template, prep: ef.template && !ef.prep.length ? null : ef.prep },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } })),
+        ef.id && ef.prep.length ? el("button", { class: "btn wide", type: "button", text: t("save_template"), click: function () { var id = ef.id; S.form = { name: "" }; S.note = ""; S.sheet = { kind: "eventTemplate", event: id }; render(); } }) : null];
+    }
+    if (sh.kind === "setup") {
+      var sf2 = S.form, all = S.plan.tasks, q2 = (sf2.q || "").trim().toLowerCase();
+      var title = function (id) { var x = all.filter(function (a) { return a.id === id; })[0]; return x ? x.title : ""; };
+      return [el("h2", { text: sf2.id ? sf2.title : t("add_setups") }),
+        S.photo ? el("img", { class: "setup-photo", src: S.photo, alt: sf2.title }) : null,
+        el("label", { class: "btn wide", for: "setup-file", text: t(S.photo ? "new_photo" : "take_photo") }),
+        el("input", { id: "setup-file", class: "hidden-file", type: "file", accept: "image/*", change: function (e) {
+          var file = e.target.files && e.target.files[0];
+          if (file) shrinkBig(file, function (d) { if (d) { S.photo = d; sf2.newPhoto = true; } else S.note = t("failed"); render(); });
+        } }),
+        el("label", { for: "su-title", text: t("name") }), el("input", { id: "su-title", type: "text", maxlength: "80", autocomplete: "off", value: sf2.title, input: function (e) { sf2.title = e.target.value; } }),
+        el("label", { for: "su-es", text: t("in_spanish") }), el("input", { id: "su-es", type: "text", maxlength: "80", autocomplete: "off", value: sf2.titleEs, input: function (e) { sf2.titleEs = e.target.value; } }),
+        el("label", { for: "su-room", text: t("room") }), el("input", { id: "su-room", type: "text", maxlength: "40", autocomplete: "off", value: sf2.room, input: function (e) { sf2.room = e.target.value; } }),
+        el("label", { for: "su-note", text: t("note") }), el("input", { id: "su-note", type: "text", maxlength: "500", autocomplete: "off", value: sf2.note, input: function (e) { sf2.note = e.target.value; } }),
+        el("label", { for: "su-note-es", text: t("f_textEs") }), el("input", { id: "su-note-es", type: "text", maxlength: "500", autocomplete: "off", value: sf2.noteEs, input: function (e) { sf2.noteEs = e.target.value; } }),
+        el("div", { class: "room", text: t("tasks") }),
+        sf2.tasks.map(function (id) { return el("div", { class: "row" }, el("span", { class: "grow", text: title(id) }), xBtn(t("remove_item", { item: title(id) }), function () { sf2.tasks.splice(sf2.tasks.indexOf(id), 1); render(); })); }),
+        el("input", { id: "su-q", type: "text", maxlength: "80", autocomplete: "off", "aria-label": t("add_task_to_setup"), placeholder: t("add_task_to_setup"), value: sf2.q, input: function (e) { sf2.q = e.target.value; render(); } }),
+        q2 ? all.filter(function (a) { return sf2.tasks.indexOf(a.id) < 0 && String(a.title).toLowerCase().indexOf(q2) > -1; }).slice(0, 8).map(function (a) {
+          return el("button", { class: "row plain", type: "button", click: function () { sf2.tasks.push(a.id); sf2.q = ""; render(); } }, el("span", { class: "grow", text: a.title }), icon(ICONS.plus, 20));
+        }) : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          sf2.id ? el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { planDo("removeSetup", { id: sf2.id }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } }); } }) : el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            planDo("saveSetup", { id: sf2.id, title: sf2.title, titleEs: sf2.titleEs, room: sf2.room, note: sf2.note, noteEs: sf2.noteEs, tasks: sf2.tasks, photo: sf2.newPhoto ? S.photo : "" },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; S.photo = null; } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "seesetup") {
+      return [el("h2", { text: t("how_it_looks") }),
+        sh.shots.map(function (j) {
+          return el("div", { class: "manual-page" }, el("img", { class: "setup-photo", src: j.photo, alt: "" }),
+            el("div", { class: "title", text: S.lang === "es" && j.titleEs ? j.titleEs : j.title }), el("div", { class: "manual-text", text: S.lang === "es" && j.noteEs ? j.noteEs : j.note }));
+        }),
+        el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })];
+    }
+    if (sh.kind === "outlist") {
+      var lf = S.form, src = S.sources, tpls = S.plan.lists.filter(function (x) { return x.template && x.id !== lf.id; });
+      var choices = !src || !lf.from ? [] : lf.from === "menu" ? src.menu.map(function (m) { return niceDate(m.date, { weekday: "short" }) + " · " + mealName(m.meal) + ": " + m.dish; })
+        : lf.from === "manual" ? src.manual.map(function (m) { return m.title + (m.text ? ": " + m.text : ""); }) : (src[lf.from] || []);
+      var heads = { tasks: "task", menu: "menu", contacts: "contact", manual: "manual", appointments: "appointment", routines: "routine" };
+      return [el("h2", { text: lf.id ? lf.title : t("add_lists") }),
+        !lf.id && tpls.length ? pills([["", t("empty_list")]].concat(tpls.map(function (x) { return [x.id, x.title]; })), "", function (id) {
+          var x = tpls.filter(function (y) { return y.id === id; })[0];
+          if (x) { lf.lines = x.lines.map(function (l) { return { heading: l.heading, source: l.source, text: l.text }; }); lf.opening = x.opening; lf.closing = x.closing; lf.language = x.language; }
+          render();
+        }) : null,
+        el("label", { for: "ol-title", text: t("name") }), el("input", { id: "ol-title", type: "text", maxlength: "80", autocomplete: "off", value: lf.title, input: function (e) { lf.title = e.target.value; } }),
+        el("label", { for: "ol-who", text: t("for_whom") }), el("input", { id: "ol-who", type: "text", maxlength: "60", autocomplete: "off", value: lf.forWhom, input: function (e) { lf.forWhom = e.target.value; } }),
+        pills([["en", "English"], ["es", "Español"]], lf.language, function (x) { lf.language = x; render(); }),
+        el("label", { for: "ol-open", text: t("opening_line") }), el("input", { id: "ol-open", type: "text", maxlength: "300", autocomplete: "off", value: lf.opening, input: function (e) { lf.opening = e.target.value; } }),
+        el("div", { class: "room", text: t("lines") }),
+        lf.lines.map(function (x, i) {
+          return el("div", { class: "step-edit" }, el("div", { class: "step-line" },
+            el("input", { id: "ol-line-" + i, type: "text", maxlength: "600", autocomplete: "off", "aria-label": t("line_n", { n: i + 1 }), value: x.text, input: function (e) { x.text = e.target.value; } }),
+            el("button", { class: "tick", type: "button", "aria-label": t("move_up", { item: x.text }), disabled: i === 0, click: function () { lf.lines.splice(i - 1, 0, lf.lines.splice(i, 1)[0]); render(); } }, icon(["M6 15l6-6 6 6"], 18)),
+            xBtn(t("remove_item", { item: x.text }), function () { lf.lines.splice(i, 1); render(); })),
+            el("input", { id: "ol-head-" + i, class: "step-es", type: "text", maxlength: "60", autocomplete: "off", "aria-label": t("heading_n", { n: i + 1 }), placeholder: t("heading"), value: x.heading, input: function (e) { x.heading = e.target.value; } }));
+        }),
+        el("div", { class: "inline-add" },
+          el("input", { id: "ol-add", type: "text", maxlength: "600", autocomplete: "off", "aria-label": t("add_line"), placeholder: t("add_line"), value: lf.add, input: function (e) { lf.add = e.target.value; } }),
+          el("button", { class: "btn small-btn", type: "button", text: t("add"), click: function () { if ((lf.add || "").trim()) { lf.lines.push({ heading: "", source: "typed", text: lf.add.trim() }); lf.add = ""; render(); } } })),
+        el("div", { class: "room", text: t("from_the_app") }),
+        pills(Object.keys(heads).map(function (k) { return [k, t("src_" + k)]; }), lf.from, function (x) { lf.from = lf.from === x ? "" : x; render(); }),
+        choices.slice(0, 30).map(function (text) {
+          return el("button", { class: "row plain", type: "button", click: function () { lf.lines.push({ heading: t("src_" + lf.from), source: heads[lf.from], text: text }); render(); } }, el("span", { class: "grow", text: text }), icon(ICONS.plus, 20));
+        }),
+        el("label", { for: "ol-close", text: t("closing_line") }), el("input", { id: "ol-close", type: "text", maxlength: "300", autocomplete: "off", value: lf.closing, input: function (e) { lf.closing = e.target.value; } }),
+        pills([[false, t("just_this_once")], [true, t("keep_as_template")]], lf.template, function (x) { lf.template = x; render(); }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          lf.id ? el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { planDo("removeOutList", { id: lf.id }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } }); } }) : el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save_and_send"), click: function () {
+            planDo("saveOutList", { id: lf.id, title: lf.title, forWhom: lf.forWhom, language: lf.language, opening: lf.opening, closing: lf.closing, template: lf.template, lines: lf.lines },
+              function (j) { if (j.ok) { lf.id = j.saved; S.sheet = { kind: "sendlist", text: listText(lf) }; } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "sendlist") {
+      var body = encodeURIComponent(sh.text);
+      return [el("h2", { text: t("send") }),
+        el("textarea", { id: "send-text", rows: "10", readonly: true, value: sh.text }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("copy"), click: function () { try { navigator.clipboard.writeText(sh.text).then(function () { S.note = t("copied"); render(); }); } catch (e) {} } }),
+          el("a", { class: "btn", href: "sms:?&body=" + body, text: t("messages_app") }),
+          el("a", { class: "btn main-action", href: "https://wa.me/?text=" + body, target: "_blank", rel: "noopener", text: "WhatsApp" })),
+        el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })];
     }
     if (sh.kind === "record") return recordForm();
     if (sh.kind === "manual") return manualBody();

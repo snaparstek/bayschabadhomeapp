@@ -59,13 +59,14 @@ function load(options = {}) {
           .replace('HH', parts.hour).replace('mm', parts.minute).replace('ss', parts.second);
       },
       base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
-      newBlob: (bytes, mime, name) => ({ bytes, mime, name })
+      newBlob: (bytes, mime, name) => ({ bytes, mime, name, getBytes: () => bytes, getContentType: () => mime }),
+      base64Encode: (bytes) => Buffer.from(bytes).toString('base64')
     },
     DriveApp: {
       createFolder: () => ({ getId: () => 'folder' }),
       getFolderById: () => ({
         createFile(blob) {
-          const f = { blob, description: '', getUrl: () => 'https://drive.example/file/d/' + files.length + '/view', getBlob: () => blob, setDescription(d) { f.description = d; }, getDescription: () => f.description, getDateCreated: () => new Date(), setTrashed() {} };
+          const f = { blob, description: '', getId: () => String(files.indexOf(f)), getUrl: () => 'https://drive.example/file/d/' + files.length + '/view', getBlob: () => blob, setDescription(d) { f.description = d; }, getDescription: () => f.description, getDateCreated: () => new Date(), setTrashed() {} };
           files.push(f); return f;
         }
       }),

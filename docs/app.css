@@ -308,3 +308,8 @@ textarea { width: 100%; border-radius: 14px; border: 1px solid var(--mid); backg
 .manual-page { padding: 10px 0; border-bottom: 1px solid var(--rule); }
 .manual-text { white-space: pre-wrap; margin-top: 4px; color: var(--muted); }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* trips, events, setups, lists for others (build 38) */
+.card.plain-card-btn { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.btn.back { align-self: flex-start; }
+.setup-photo { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: 16px; background: var(--chip); margin: 6px 0; }

@@ -277,7 +277,7 @@ test('a person sees only their own tasks, and nothing about how often or how hea
   const hers = day(helper);
   assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
   assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
-  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'status', 'steps', 'title', 'urgency']);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'setups', 'status', 'steps', 'title', 'urgency']);
   assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
 });
 

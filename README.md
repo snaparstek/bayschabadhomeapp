@@ -44,6 +44,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 - `node tests/kitchen.test.js` runs the kitchen checks: dishes and their ingredients, the menu putting them on the shopping list, menu templates and staples.
 - `node tests/children.test.js` runs the children's checks: program items and chores, stars, prizes, and the kids' board and TV links.
 - `node tests/family.test.js` runs the family list checks: appointments, returns and their tasks, Hebrew and English dates, the school calendar, renewals, contacts and the house manual.
+- `node tests/plans.test.js` runs the checks of trips and packing, events and their preparation, setups (photos) and lists for others.
 - `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup

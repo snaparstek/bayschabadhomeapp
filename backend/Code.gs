@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '24';
+var BUILD = '25';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -48,10 +48,15 @@ var TABS = {
   'Contacts': ['id', 'name', 'role', 'phone', 'email', 'address', 'notes', 'in manual'],
   'House manual': ['id', 'section', 'title en', 'title es', 'text en', 'text es', 'order', 'who can read'],
   'Returns': ['id', 'item', 'store', 'return-by date', 'drop-off place', 'label file link', 'status', 'task id', 'added by', 'returned on'],
-  'Trips': ['id', 'name', 'start date', 'end date', 'who is going'],
-  'Packing items': ['trip id', 'person', 'item', 'quantity', 'packed'],
+  'Trips': ['id', 'name', 'start date', 'end date', 'who is going', 'template'],
+  'Packing items': ['trip id', 'person', 'item', 'quantity', 'packed', 'id'],
   'Packing templates': ['name', 'person', 'item', 'quantity'],
-  'Events': ['id', 'name', 'date', 'repeats yearly', 'planning lead time', 'type', 'place', 'gift needed', 'calendar event ids'],
+  'Events': ['id', 'name', 'date', 'repeats yearly', 'planning lead time', 'type', 'place', 'gift needed', 'calendar event ids', 'template'],
+  'Event prep': ['event id', 'title', 'days before', 'owner', 'task id'],
+  'Event templates': ['template', 'title', 'days before', 'owner'],
+  'Setups': ['id', 'title en', 'title es', 'room', 'kind', 'file link', 'note en', 'note es', 'attached task ids', 'in the house manual', 'added by', 'added on'],
+  'Outside lists': ['id', 'title', 'for whom', 'language', 'opening line', 'closing line', 'status', 'sent at', 'sent by', 'is template'],
+  'Outside list lines': ['list id', 'order', 'heading', 'source', 'text'],
   'Guests': ['id', 'name', 'household size', 'phone', 'email', 'notes', 'source', 'active'],
   'Invitations': ['guest id', 'shabbos date', 'meal', 'status', 'called on', 'called by'],
   'Visits': ['guest id', 'date', 'meal'],
@@ -186,7 +191,23 @@ var ROUTES = {
   removeRecord:    { who: 'admin',  run: removeRecord_ },
   recordDone:      { who: 'admin',  run: recordDone_ },
   upcoming:        { who: 'admin',  run: upcoming_ },
-  manual:          { who: 'any',    run: manual_ }
+  manual:          { who: 'any',    run: manual_ },
+  trips:           { who: 'admin',  run: trips_ },
+  saveTrip:        { who: 'admin',  run: saveTrip_ },
+  packLine:        { who: 'admin',  run: packLine_ },
+  saveTripTemplate: { who: 'admin', run: saveTripTemplate_ },
+  events:          { who: 'admin',  run: events_ },
+  saveEvent:       { who: 'admin',  run: saveEvent_ },
+  removeEvent:     { who: 'admin',  run: removeEvent_ },
+  saveEventTemplate: { who: 'admin', run: saveEventTemplate_ },
+  setups:          { who: 'admin',  run: setupsList_ },
+  saveSetup:       { who: 'admin',  run: saveSetup_, ownLock: true },
+  removeSetup:     { who: 'admin',  run: removeSetup_ },
+  setupPhoto:      { who: 'any',    run: setupPhoto_ },
+  outLists:        { who: 'admin',  run: outLists_ },
+  listSources:     { who: 'admin',  run: listSources_ },
+  saveOutList:     { who: 'admin',  run: saveOutList_ },
+  removeOutList:   { who: 'admin',  run: removeOutList_ }
 };
 
 function doPost(e) {
@@ -1017,7 +1038,7 @@ function taskView_(plan, r, language) {
     steps: steps, urgency: t.urgency || '',
     id: r.id, date: r.date, status: r.status, area: t.area || '', category: t.category || '',
     kind: t.frequency === 'one-time' ? 'task' : 'routine', list: isListItem_(t),
-    room: t.room || '',
+    room: t.room || '', setups: (plan.setupsOf || {})[r.task] || [],
     title: (language === 'es' && t.titleEs) ? t.titleEs : (t.titleEn || t.titleEs || ''),
     sent: !!r.original && r.original !== r.owner
   };
@@ -1026,6 +1047,7 @@ function taskView_(plan, r, language) {
 /** A person's own week: their tasks, the days of the week, and for the admin who decides, what was not done. */
 function day_(c) {
   var plan = plan_();
+  plan.setupsOf = setupsByTask_();
   var out = { ok: true, today: plan.today, days: [], tasks: [] };
   for (var i = 0; i < 7; i++) {
     var d = addDays_(plan.week, i);
@@ -3118,5 +3140,303 @@ function manual_(c) {
   });
   var contacts = admin ? [] : recordTable_('contacts').list.filter(function (x) { return x.manual; }).map(function (x) { return { name: x.name, role: x.role, phone: x.phone }; });
   return { ok: true, pages: pages, contacts: contacts };
+}
+
+// ---------------------------------------------------------------- trips, events, setups, lists for others (build 25, from the plan)
+/**
+ * Trips carry a packing list by person, which can start from a packing template or from the last trip, and can be saved as a
+ * template. Events carry their preparation: each line becomes a one-time task, so many days before the event, for its person;
+ * an event's preparation can start from, or be saved as, an event template. Setups are photos of how something should look,
+ * kept in the app's Drive folder and shown through the app; one can be attached to tasks, and the person a task is for sees it.
+ * Lists for others are lines gathered from the app and typed, turned into one text message for an admin to send.
+ */
+function rows_(name, cols, keep) {
+  var t = table_(name, cols), list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], x = { row: r + 1 };
+    cols.forEach(function (c) { x[c] = v[t.col[c]] instanceof Date ? cellDate_(v[t.col[c]]) : cellText_(v[t.col[c]]); });
+    if (!keep || keep(x)) list.push(x);
+  }
+  return { t: t, list: list };
+}
+var TRIP_COLS = ['id', 'name', 'start date', 'end date', 'who is going', 'template'];
+var PACK_COLS = ['id', 'trip id', 'person', 'item', 'quantity', 'packed'];
+var PACK_TPL_COLS = ['name', 'person', 'item', 'quantity'];
+function tripsView_(extra) {
+  var today = today_(), trips = rows_('Trips', TRIP_COLS, function (x) { return x.id; }).list;
+  var items = rows_('Packing items', PACK_COLS, function (x) { return x.id && x['trip id']; }).list;
+  var tpl = rows_('Packing templates', PACK_TPL_COLS, function (x) { return x.name && x.item; }).list, names = [];
+  tpl.forEach(function (x) { if (names.indexOf(x.name) < 0) names.push(x.name); });
+  var view = { ok: true, today: today, templates: names,
+    trips: trips.map(function (t) {
+      return { id: t.id, name: t.name, from: t['start date'], to: t['end date'], who: listCell_(t['who is going']), template: t.template,
+        items: items.filter(function (i) { return i['trip id'] === t.id; }).map(function (i) { return { id: i.id, person: i.person, item: i.item, quantity: i.quantity, packed: i.packed === 'yes' }; }) };
+    }).sort(function (a, b) { return (a.from || '') < (b.from || '') ? 1 : -1; }),
+    people: children_().list.map(function (k) { return { id: k.id, name: k.name }; }).concat(members_().list.filter(function (m) { return m.active && m.role === 'admin'; }).map(function (m) { return { id: m.id, name: m.name }; })) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function trips_(c) { return tripsView_(); }
+/** A trip: name, dates and who is going; a new one can start its packing list from a template or from the last trip. */
+function saveTrip_(c) {
+  var b = c.body, tr = rows_('Trips', TRIP_COLS, function (x) { return x.id; });
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!name) return fail_('bad_name');
+  var from = String(b.from || ''), to = String(b.to || '') || from;
+  if (!isIso_(from) || !isIso_(to) || to < from) return fail_('bad_date');
+  var who = Array.isArray(b.who) ? b.who.map(String).slice(0, 12) : [];
+  var cells = { name: plain_(name, 60), 'start date': from, 'end date': to, 'who is going': who.join(' | ') };
+  if (b.id) {
+    var old = tr.list.filter(function (x) { return x.id === String(b.id); })[0];
+    if (!old) return fail_('no_such_row');
+    Object.keys(cells).forEach(function (k) { setCell_(tr.t, old.row, k, cells[k]); });
+    return tripsView_({ saved: old.id });
+  }
+  var id = newId_('V', tr.list), pk = rows_('Packing items', PACK_COLS), lines = [];
+  if (b.template) {
+    lines = rows_('Packing templates', PACK_TPL_COLS, function (x) { return x.name === String(b.template) && x.item; }).list;
+    cells.template = plain_(String(b.template), 60);
+  } else if (b.fromLast) {
+    var last = tr.list.slice().sort(function (a, c2) { return a['start date'] < c2['start date'] ? 1 : -1; })[0];
+    if (last) lines = pk.list.filter(function (i) { return i['trip id'] === last.id && i.id; });
+  }
+  cells.id = id;
+  appendRows_(tr.t, [cells]);
+  var made = [];
+  appendRows_(pk.t, lines.map(function (l) {
+    var lid = newId_('W', pk.list.concat(made)); made.push({ id: lid });
+    return { id: lid, 'trip id': id, person: l.person, item: plain_(l.item, 80), quantity: keepText_(l.quantity, 20), packed: 'no' };
+  }));
+  return tripsView_({ saved: id });
+}
+/** A packing line: added (and, if asked, to the trip's template too), ticked packed, or removed. */
+function packLine_(c) {
+  var b = c.body, pk = rows_('Packing items', PACK_COLS, function (x) { return x.id; });
+  if (b.op === 'add') {
+    var trip = rows_('Trips', TRIP_COLS, function (x) { return x.id === String(b.trip || ''); }).list[0];
+    var item = String(b.item == null ? '' : b.item).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!trip) return fail_('no_such_row');
+    if (!item) return fail_('bad_name');
+    var person = String(b.person || '');
+    appendRows_(pk.t, [{ id: newId_('W', pk.list), 'trip id': trip.id, person: person, item: plain_(item, 80), quantity: keepText_(b.quantity, 20), packed: 'no' }]);
+    if (b.toTemplate && trip.template) appendRows_(rows_('Packing templates', PACK_TPL_COLS).t, [{ name: trip.template, person: person, item: plain_(item, 80), quantity: keepText_(b.quantity, 20) }]);
+    return tripsView_();
+  }
+  var line = pk.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!line) return fail_('no_such_row');
+  if (b.op === 'packed') setCell_(pk.t, line.row, 'packed', b.packed === false ? 'no' : 'yes');
+  else if (b.op === 'remove') setCell_(pk.t, line.row, 'id', '');
+  else return fail_('bad_op');
+  return tripsView_();
+}
+/** Saves a trip's packing list as a template (in place of a template by that name). */
+function saveTripTemplate_(c) {
+  var b = c.body, name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!name) return fail_('bad_name');
+  var lines = rows_('Packing items', PACK_COLS, function (x) { return x.id && x['trip id'] === String(b.trip || ''); }).list;
+  if (!lines.length) return fail_('empty_list');
+  var tp = rows_('Packing templates', PACK_TPL_COLS);
+  tp.list.forEach(function (x) { if (x.name === name) setCell_(tp.t, x.row, 'name', ''); });
+  appendRows_(tp.t, lines.map(function (l) { return { name: plain_(name, 60), person: l.person, item: plain_(l.item, 80), quantity: keepText_(l.quantity, 20) }; }));
+  var tr = rows_('Trips', TRIP_COLS, function (x) { return x.id === String(b.trip || ''); }).list[0];
+  if (tr) setCell_(rows_('Trips', TRIP_COLS).t, tr.row, 'template', plain_(name, 60));
+  return tripsView_();
+}
+
+var EVENT_COLS = ['id', 'name', 'date', 'type', 'place', 'gift needed', 'template'];
+var PREP_COLS = ['event id', 'title', 'days before', 'owner', 'task id'];
+var EVENT_TPL_COLS = ['template', 'title', 'days before', 'owner'];
+function eventsView_(extra) {
+  var events = rows_('Events', EVENT_COLS, function (x) { return x.id; }).list, prep = rows_('Event prep', PREP_COLS, function (x) { return x['event id']; }).list;
+  var tpl = rows_('Event templates', EVENT_TPL_COLS, function (x) { return x.template && x.title; }).list, names = [];
+  tpl.forEach(function (x) { if (names.indexOf(x.template) < 0) names.push(x.template); });
+  var view = { ok: true, today: today_(), templates: names,
+    members: members_().list.filter(function (m) { return m.active; }).map(function (m) { return { id: m.id, name: m.name }; }),
+    events: events.map(function (e) {
+      return { id: e.id, name: e.name, date: e.date, type: e.type, place: e.place, gift: e['gift needed'] === 'yes', template: e.template,
+        prep: prep.filter(function (p) { return p['event id'] === e.id; }).map(function (p) { return { title: p.title, days: Number(p['days before']) || 0, owner: p.owner }; }) };
+    }).sort(function (a, b) { return (a.date || '') < (b.date || '') ? -1 : 1; }) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function events_(c) { return eventsView_(); }
+/** An event and its preparation. Each line is a one-time task on the working day so many days before; saving again lays them out again. */
+function saveEvent_(c) {
+  var b = c.body, ev = rows_('Events', EVENT_COLS, function (x) { return x.id; });
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!name) return fail_('bad_name');
+  var date = String(b.date || '');
+  if (!isIso_(date)) return fail_('bad_date');
+  var members = members_().list.map(function (m) { return m.id; });
+  var prep = Array.isArray(b.prep) ? b.prep : null;
+  if (b.template && !prep) prep = rows_('Event templates', EVENT_TPL_COLS, function (x) { return x.template === String(b.template); }).list.map(function (x) { return { title: x.title, days: Number(x['days before']) || 0, owner: x.owner }; });
+  prep = (prep || []).filter(function (p) { return p && String(p.title || '').trim(); }).slice(0, 60);
+  if (prep.some(function (p) { return !(Number(p.days) >= 0 && Number(p.days) <= 120) || (p.owner && members.indexOf(String(p.owner)) < 0); })) return fail_('bad_prep');
+  var cells = { name: plain_(name, 80), date: date, type: ['we host', 'we attend'].indexOf(b.type) > -1 ? b.type : 'we host', place: plain_(String(b.place || '').trim(), 120), 'gift needed': b.gift ? 'yes' : 'no' };
+  var id, old = null;
+  if (b.id) {
+    old = ev.list.filter(function (x) { return x.id === String(b.id); })[0];
+    if (!old) return fail_('no_such_row');
+    id = old.id;
+    Object.keys(cells).forEach(function (k) { setCell_(ev.t, old.row, k, cells[k]); });
+  } else {
+    id = newId_('E', ev.list);
+    cells.id = id;
+    if (b.template) cells.template = plain_(String(b.template), 60);
+    appendRows_(ev.t, [cells]);
+  }
+  // the old preparation and its tasks go; the new lines and tasks come
+  var pr = rows_('Event prep', PREP_COLS), tk = tasks_();
+  pr.list.forEach(function (p) {
+    if (p['event id'] !== id) return;
+    setCell_(pr.t, p.row, 'event id', '');
+    var task = tk.list.filter(function (x) { return x.id === p['task id']; })[0];
+    if (task) setCell_(tk.t, task.row, 'active', 'no');
+  });
+  var tasks = [], lines = [], made = [];
+  prep.forEach(function (p) {
+    var tid = newId_('T', tk.list.concat(made)); made.push({ id: tid });
+    var due = workingOnOrBefore_(addDays_(date, -Math.round(Number(p.days) || 0)));
+    var owner = p.owner ? String(p.owner) : c.me.id, title = String(p.title).replace(/\s+/g, ' ').trim().slice(0, 120);
+    tasks.push({ id: tid, 'title en': plain_(title, 120), area: 'Family', category: 'Event', frequency: 'one-time', weight: 2, 'default owner': owner,
+      deadline: due, active: due >= today_() ? 'yes' : 'no', 'created by': c.me.id, 'created on': today_() });
+    lines.push({ 'event id': id, title: plain_(title, 120), 'days before': Math.round(Number(p.days) || 0), owner: owner, 'task id': tid });
+  });
+  appendRows_(tk.t, tasks);
+  appendRows_(pr.t, lines);
+  return eventsView_({ saved: id });
+}
+function removeEvent_(c) {
+  var b = c.body, ev = rows_('Events', EVENT_COLS, function (x) { return x.id; }), e = ev.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!e) return fail_('no_such_row');
+  setCell_(ev.t, e.row, 'id', '');
+  var pr = rows_('Event prep', PREP_COLS), tk = tasks_();
+  pr.list.forEach(function (p) {
+    if (p['event id'] !== e.id) return;
+    var task = tk.list.filter(function (x) { return x.id === p['task id']; })[0];
+    if (task) setCell_(tk.t, task.row, 'active', 'no');
+  });
+  return eventsView_();
+}
+function saveEventTemplate_(c) {
+  var b = c.body, name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!name) return fail_('bad_name');
+  var lines = rows_('Event prep', PREP_COLS, function (x) { return x['event id'] === String(b.event || ''); }).list;
+  if (!lines.length) return fail_('empty_list');
+  var tp = rows_('Event templates', EVENT_TPL_COLS);
+  tp.list.forEach(function (x) { if (x.template === name) setCell_(tp.t, x.row, 'template', ''); });
+  appendRows_(tp.t, lines.map(function (l) { return { template: plain_(name, 60), title: plain_(l.title, 120), 'days before': Number(l['days before']) || 0, owner: l.owner }; }));
+  return eventsView_();
+}
+
+var SETUP_COLS = ['id', 'title en', 'title es', 'room', 'kind', 'file link', 'note en', 'note es', 'attached task ids', 'in the house manual', 'added by', 'added on'];
+function setups_() { return rows_('Setups', SETUP_COLS, function (x) { return x.id; }); }
+function setupsView_(extra) {
+  var tk = tasks_().list, titles = {};
+  tk.forEach(function (x) { if (!x.parent) titles[x.id] = x.titleEn || x.titleEs; });
+  var view = { ok: true,
+    setups: setups_().list.map(function (s) { return { id: s.id, title: s['title en'], titleEs: s['title es'], room: s.room, note: s['note en'], noteEs: s['note es'], tasks: listCell_(s['attached task ids']) }; }),
+    tasks: tk.filter(function (x) { return x.active && !x.parent; }).map(function (x) { return { id: x.id, title: titles[x.id] }; }) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function setupsList_(c) { return setupsView_(); }
+/** A setup: a photo (made small on the phone), a title and note in English and Spanish, a room, and the tasks it belongs to. */
+function saveSetup_(c) {
+  var b = c.body, st = setups_();
+  var title = String(b.title == null ? '' : b.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return fail_('bad_title');
+  var tasks = Array.isArray(b.tasks) ? b.tasks.map(String).slice(0, 30) : [];
+  var cells = { 'title en': plain_(title, 80), 'title es': plain_(String(b.titleEs || '').trim(), 80), room: plain_(String(b.room || '').trim(), 40), kind: 'photo',
+    'note en': plain_(String(b.note || '').trim(), 500), 'note es': plain_(String(b.noteEs || '').trim(), 500), 'attached task ids': tasks.join(' | ') };
+  if (b.photo) {
+    var m = /^data:image\/jpeg;base64,([A-Za-z0-9+\/=]+)$/.exec(String(b.photo));
+    if (!m || m[1].length > 2000000) return fail_('bad_photo');
+    var folder = DriveApp.getFolderById(c.props.getProperty('UPLOADS_FOLDER_ID'));
+    var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(m[1]), 'image/jpeg', 'setup-' + Date.now() + '.jpg'));
+    cells['file link'] = file.getId();
+  }
+  var old = b.id ? st.list.filter(function (x) { return x.id === String(b.id); })[0] : null;
+  if (b.id && !old) return fail_('no_such_row');
+  if (!old && !cells['file link']) return fail_('bad_photo');
+  if (old) { Object.keys(cells).forEach(function (k) { setCell_(st.t, old.row, k, cells[k]); }); return setupsView_({ saved: old.id }); }
+  cells.id = newId_('X', st.list); cells['added by'] = c.me.id; cells['added on'] = today_();
+  appendRows_(st.t, [cells]);
+  return setupsView_({ saved: cells.id });
+}
+function removeSetup_(c) {
+  var st = setups_(), s = st.list.filter(function (x) { return x.id === String(c.body.id || ''); })[0];
+  if (!s) return fail_('no_such_row');
+  setCell_(st.t, s.row, 'id', '');
+  return setupsView_();
+}
+/** The photo itself. Admins see any setup; anyone else only one attached to a task of theirs. */
+function setupPhoto_(c) {
+  var s = setups_().list.filter(function (x) { return x.id === String(c.body.id || ''); })[0];
+  if (!s || !s['file link']) return fail_('no_such_row');
+  if (c.me.role !== 'admin') {
+    var mine = tasks_().list.filter(function (t) { return t.owner === c.me.id; }).map(function (t) { return t.id; });
+    if (!listCell_(s['attached task ids']).some(function (id) { return mine.indexOf(id) > -1; })) return fail_('forbidden');
+  }
+  var blob = DriveApp.getFileById(s['file link']).getBlob();
+  return { ok: true, id: s.id, title: s['title en'], titleEs: s['title es'], note: s['note en'], noteEs: s['note es'], photo: 'data:image/jpeg;base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+/** Which setups belong to each task, for a person's day. */
+function setupsByTask_() {
+  var out = {};
+  try { setups_().list.forEach(function (s) { listCell_(s['attached task ids']).forEach(function (id) { (out[id] = out[id] || []).push(s.id); }); }); } catch (e) {}
+  return out;
+}
+
+var OUT_COLS = ['id', 'title', 'for whom', 'language', 'opening line', 'closing line', 'status', 'sent at', 'sent by', 'is template'];
+var OUT_LINE_COLS = ['list id', 'order', 'heading', 'source', 'text'];
+function outListsView_(extra) {
+  var lists = rows_('Outside lists', OUT_COLS, function (x) { return x.id; }).list, lines = rows_('Outside list lines', OUT_LINE_COLS, function (x) { return x['list id']; }).list;
+  var view = { ok: true,
+    lists: lists.map(function (l) {
+      return { id: l.id, title: l.title, forWhom: l['for whom'], language: l.language || 'en', opening: l['opening line'], closing: l['closing line'], template: l['is template'] === 'yes', sentAt: l['sent at'],
+        lines: lines.filter(function (x) { return x['list id'] === l.id; }).sort(function (a, b) { return Number(a.order) - Number(b.order); }).map(function (x) { return { heading: x.heading, source: x.source, text: x.text }; }) };
+    }) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function outLists_(c) { return outListsView_(); }
+/** What can be put on a list for someone outside: tasks, this week's menu, contacts, manual pages, appointments, the children's routines. */
+function listSources_(c) {
+  var today = today_(), wk = weekStart_(today), dishes = {};
+  dishes_().list.forEach(function (d) { dishes[d.id] = d.name; });
+  return { ok: true,
+    tasks: tasks_().list.filter(function (t) { return t.active && !t.parent; }).map(function (t) { return t.titleEn || t.titleEs; }),
+    menu: menus_().list.filter(function (m) { return m.date >= today && m.date <= addDays_(wk, 13) && dishes[m.dish]; }).map(function (m) { return { date: m.date, meal: m.meal, dish: dishes[m.dish] }; }),
+    contacts: recordTable_('contacts').list.map(function (x) { return [x.name, x.role, x.phone].filter(String).join(' · '); }),
+    manual: recordTable_('manual').list.map(function (x) { return { title: x.title, text: x.text }; }),
+    appointments: recordTable_('appointments').list.filter(function (x) { return x.status !== 'done' && x.date >= today; }).map(function (x) { return [x.title, x.about, x.date, x.time].filter(String).join(' · '); }),
+    routines: program_().list.filter(function (x) { return x.active; }).map(function (x) { return x.title; }) };
+}
+/** A list for someone outside, with its lines as they will be sent. Saving it as a template keeps it to start the next one from. */
+function saveOutList_(c) {
+  var b = c.body, ol = rows_('Outside lists', OUT_COLS, function (x) { return x.id; });
+  var title = String(b.title == null ? '' : b.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return fail_('bad_title');
+  var lines = Array.isArray(b.lines) ? b.lines.slice(0, 100) : [];
+  var cells = { title: plain_(title, 80), 'for whom': plain_(String(b.forWhom || '').trim(), 60), language: b.language === 'es' ? 'es' : 'en',
+    'opening line': plain_(String(b.opening || '').trim(), 300), 'closing line': plain_(String(b.closing || '').trim(), 300), 'is template': b.template ? 'yes' : 'no', status: 'draft' };
+  var id, old = b.id ? ol.list.filter(function (x) { return x.id === String(b.id); })[0] : null;
+  if (b.id && !old) return fail_('no_such_row');
+  if (old) { id = old.id; Object.keys(cells).forEach(function (k) { setCell_(ol.t, old.row, k, cells[k]); }); }
+  else { id = newId_('O', ol.list); cells.id = id; appendRows_(ol.t, [cells]); }
+  var lt = rows_('Outside list lines', OUT_LINE_COLS);
+  lt.list.forEach(function (x) { if (x['list id'] === id) setCell_(lt.t, x.row, 'list id', ''); });
+  appendRows_(lt.t, lines.filter(function (x) { return x && String(x.text || '').trim(); }).map(function (x, i) {
+    return { 'list id': id, order: i + 1, heading: plain_(String(x.heading || '').trim(), 60), source: ['typed', 'task', 'menu', 'contact', 'manual', 'appointment', 'routine'].indexOf(x.source) > -1 ? x.source : 'typed',
+      text: plain_(String(x.text).replace(/[ \t]+/g, ' ').trim(), 600) };
+  }));
+  return outListsView_({ saved: id });
+}
+function removeOutList_(c) {
+  var ol = rows_('Outside lists', OUT_COLS, function (x) { return x.id; }), l = ol.list.filter(function (x) { return x.id === String(c.body.id || ''); })[0];
+  if (!l) return fail_('no_such_row');
+  setCell_(ol.t, l.row, 'id', '');
+  return outListsView_();
 }
 
