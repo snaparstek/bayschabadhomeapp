@@ -110,7 +110,9 @@
     if (!j) return t("no_answer");
     if (j.error === "paused") return t("paused", { n: j.minutes || 15 });
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
-      "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week"];
+      "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
+      "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer"];
+    if (j.error === "day_off") return t("day_off_err");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
   }
 
@@ -306,6 +308,7 @@
     return t(h < 12 ? "morning" : (h < 18 ? "afternoon" : "evening"), { name: S.me.name });
   }
   function loadDay() {
+    if (S.me && S.me.role === "member") loadWork();
     return api("day").then(function (j) { if (j.ok) { S.day = j; render(); } }).catch(function () {});
   }
   function isBlue(area) { return area === "Bays Chabad"; }
@@ -452,9 +455,11 @@
       header(date, greeting(), true),
       el("main", { class: "main" + (S.me.role === "admin" ? " with-nav" : "") },
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
+        S.me.role === "member" ? offersCard() : null,
         S.day ? notDoneCard() : null,
         S.day ? (S.span === "today" ? todayCards() : weekCards()) : null,
-        S.day ? othersCard() : null)
+        S.day ? othersCard() : null,
+        staffWork())
     ];
   }
 
@@ -579,6 +584,7 @@
     return p.hasPin ? t("pin_set") : (p.hasLink ? t("link_waiting") : t("no_link"));
   }
   function loadPeople() {
+    loadStaff();
     return api("people").then(function (j) { if (j.ok) { S.people = j.people; render(); } }).catch(function () {});
   }
   function peopleScreen() {
@@ -594,8 +600,168 @@
       header(t("house"), t("people")),
       el("main", { class: "main with-nav" },
         S.people ? list : null,
+        staffCards(),
         el("button", { class: "btn main-action wide push-down", type: "button", text: t("add_person"), click: function () { S.note = ""; S.form = { role: "member", language: "en" }; S.sheet = { kind: "add" }; render(); } }))
     ];
+  }
+
+  // ---- staff (build 34, from the plan): Maria enters the hours she came, answers suggested hours, sees her days off and
+  // reports what the house is out of. Admins see hours and pay by week, the rate, suggested hours with their answers, and days off.
+  function addIso(iso, n) { var p = iso.split("-"); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)).toISOString().slice(0, 10); }
+  function weekdayOf(iso) { var p = iso.split("-"); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay(); }
+  function money(n) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n || 0); }
+  function hoursText(h) { return t("n_hours", { n: (h || 0).toLocaleString(S.lang === "es" ? "es" : "en-US", { maximumFractionDigits: 2 }) }); }
+  function timeText(v) {
+    var m = /^(\d\d):(\d\d)$/.exec(v || "");
+    if (!m) return v || "";
+    return new Date(Date.UTC(2026, 0, 1, +m[1], +m[2])).toLocaleTimeString(S.lang === "es" ? "es" : "en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+  }
+  function span(a, b) { return timeText(a) + " – " + timeText(b); }
+  function dayLabel(iso, today) { return iso === today ? t("today") : niceDate(iso, { weekday: "short" }) + " " + Number(iso.slice(8)); }
+  function rangeText(from, to) {
+    var a = niceDate(from, { month: "short", day: "numeric" });
+    return from === to ? a : a + " – " + niceDate(to, { month: "short", day: "numeric" });
+  }
+  function loadWork() {
+    return api("myWork").then(function (j) { if (j.ok) { S.work = j; if (!S.hoursForm || !S.hoursForm.date) S.hoursForm = { date: j.today, hours: 0 }; render(); } }).catch(function () {});
+  }
+  function workDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, data).then(function (j) {
+      S.busy = false;
+      if (j.ok && j.hours) S.work = j;
+      if (after) after(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  // Suggested hours waiting for her answer. Once she answers, the suggestion leaves her screen.
+  function offersCard() {
+    var list = (S.work && S.work.offers) || [];
+    if (!list.length) return null;
+    return el("section", { class: "card attention span" },
+      el("div", { class: "card-top" }, el("h2", { text: t("suggested_hours") }), el("span", { class: "chip", text: String(list.length) })),
+      list.map(function (o) {
+        return el("div", { class: "row wrap" },
+          el("div", { class: "grow" }, el("div", { class: "title", text: niceDate(o.date, { weekday: "long", day: "numeric", month: "long" }) }),
+            el("div", { class: "small quiet", text: [span(o.start, o.end), o.note].filter(String).join(" · ") })),
+          el("div", { class: "btn-row" },
+            el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("cant"), click: function () { workDo("answerOffer", { id: o.id, answer: "cant" }); } }),
+            el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("other_time"), click: function () { S.note = ""; S.form = { start: o.start, end: o.end }; S.sheet = { kind: "othertime", offer: o }; render(); } }),
+            el("button", { class: "btn small-btn main-action", type: "button", disabled: S.busy, text: t("accept"), click: function () { workDo("answerOffer", { id: o.id, answer: "accept" }); } })));
+      }));
+  }
+  // The hours she came: a day, and how many hours, in half hours or typed.
+  function hoursCard() {
+    var w = S.work;
+    if (!w) return null;
+    var f = S.hoursForm || (S.hoursForm = { date: w.today, hours: 0 });
+    var days = [];
+    for (var i = 0; days.length < 6 && i < 10; i++) { var d = addIso(w.today, -i); if (weekdayOf(d) !== 6) days.push(d); }
+    var had = function (iso) { var x = w.hours.filter(function (h) { return h.date === iso; })[0]; return x ? x.hours : 0; };
+    var step = function (n) { f.hours = Math.max(0, Math.min(16, Math.round(((+f.hours || 0) + n) * 2) / 2)); render(); };
+    return el("section", { class: "card span" },
+      el("div", { class: "card-top" }, el("h2", { text: t("my_hours") })),
+      pills(days.map(function (d) { return [d, dayLabel(d, w.today)]; }), f.date, function (d) { f.date = d; f.hours = had(d) || f.hours; render(); }),
+      el("div", { class: "stepper" },
+        el("button", { class: "btn round", type: "button", "aria-label": t("less"), click: function () { step(-0.5); } }, icon(["M5 12h14"], 20)),
+        el("input", { id: "hours-n", type: "number", inputmode: "decimal", min: "0", max: "16", step: "0.25", "aria-label": t("hours"), value: String(f.hours || 0), input: function (e) { f.hours = e.target.value; } }),
+        el("button", { class: "btn round", type: "button", "aria-label": t("more"), click: function () { step(0.5); } }, icon(["M12 5v14", "M5 12h14"], 20)),
+        el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+          workDo("logHours", { date: f.date, hours: f.hours }, function (j) { S.note = j.ok ? t("saved") : errorText(j); });
+        } })),
+      S.note && !S.sheet ? el("div", { class: "note", role: "status", text: S.note }) : null,
+      w.hours.filter(function (h) { return h.date >= addIso(w.today, -13); }).map(function (h) {
+        return el("button", { class: "row plain", type: "button", click: function () { f.date = h.date; f.hours = h.hours; render(); } },
+          el("span", { class: "grow", text: withHeb(niceDate(h.date, { weekday: "long", day: "numeric" }), h.date) }), el("span", { class: "strong", text: hoursText(h.hours) }));
+      }));
+  }
+  function daysOffCard() {
+    var list = (S.work && S.work.daysOff) || [];
+    if (!list.length) return null;
+    return el("section", { class: "card span" }, el("div", { class: "card-top" }, el("h2", { text: t("days_off") })),
+      list.map(function (x) { return el("div", { class: "row" }, el("span", { class: "grow", text: rangeText(x.from, x.to) }), el("span", { class: "small quiet", text: t("off_" + x.type) })); }));
+  }
+  function outOfButton() {
+    return el("button", { class: "btn wide span", type: "button", text: t("out_of"), click: function () {
+      S.note = ""; S.form = { q: "" }; S.sheet = { kind: "outof" }; render();
+      if (!S.outOfItems) api("outOfItems").then(function (j) { if (j.ok) { S.outOfItems = j.items; render(); } }).catch(function () {});
+    } });
+  }
+  function staffWork() {
+    if (!S.me || S.me.role !== "member") return null;
+    return [hoursCard(), daysOffCard(), outOfButton()];
+  }
+
+  // For admins, under People: each staff member's hours and pay, rate, suggested hours and days off.
+  function loadStaff() {
+    return api("staff").then(function (j) { if (j.ok) { S.staff = j; render(); } }).catch(function () {});
+  }
+  function staffDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, data).then(function (j) {
+      S.busy = false;
+      if (j.ok && j.people) S.staff = j;
+      if (after) after(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  var OFFER_STATUS = { offered: "waiting", accepted: "accepted", declined: "declined", "new time suggested": "other_time" };
+  function staffCard(p) {
+    var today = S.staff.today, week = addIso(today, -weekdayOf(today));
+    var now = p.weeks.filter(function (w) { return w.week === week; })[0] || { hours: 0, amount: 0 };
+    return el("section", { class: "card span" },
+      el("div", { class: "card-top" }, el("h2", { text: p.name }), el("span", { class: "chip", text: hoursText(now.hours) })),
+      el("div", { class: "row" },
+        el("div", { class: "grow" }, el("div", { class: "title", text: t("this_week") }), el("div", { class: "small quiet", text: hoursText(now.hours) + (p.rate ? " · " + money(now.amount) : "") })),
+        el("button", { class: "btn small-btn", type: "button", text: t("hours"), click: function () { S.note = ""; S.form = { member: p.id, date: today, hours: "" }; S.sheet = { kind: "hours", person: p }; render(); } })),
+      el("div", { class: "row" },
+        el("div", { class: "grow" }, el("div", { class: "title", text: t("rate") }), el("div", { class: "small quiet", text: p.rate ? t("per_hour", { m: money(p.rate) }) + (p.rateFrom ? " · " + t("since", { d: niceDate(p.rateFrom, { month: "short", day: "numeric" }) }) : "") : t("no_rate") })),
+        el("button", { class: "btn small-btn", type: "button", text: t("change"), click: function () { S.note = ""; S.form = { member: p.id, rate: p.rate || "", from: today }; S.sheet = { kind: "rate", person: p }; render(); } })),
+      p.weeks.filter(function (w) { return w.week !== week; }).slice(0, 6).map(function (w) {
+        return el("div", { class: "row" },
+          el("div", { class: "grow" }, el("div", { class: "title", text: t("week_of", { d: niceDate(w.week, { month: "short", day: "numeric" }) }) }),
+            el("div", { class: "small quiet", text: [hoursText(w.hours), p.rate || w.amount ? money(w.amount) : "", w.paid ? t("paid_on", { d: niceDate(w.paidOn || today, { month: "short", day: "numeric" }) }) : ""].filter(String).join(" · ") })),
+          el("button", { class: "btn small-btn" + (w.paid ? "" : " main-action"), type: "button", disabled: S.busy, text: t(w.paid ? "not_paid" : "mark_paid"),
+            click: function () { staffDo("markPaid", { member: p.id, week: w.week, paid: !w.paid }); } }));
+      }),
+      p.offers.length ? el("div", { class: "room", text: t("suggested_hours") }) : null,
+      p.offers.length ? p.offers.map(function (o) {
+        var other = o.status === "new time suggested";
+        return el("div", { class: "row wrap" },
+          el("div", { class: "grow" }, el("div", { class: "title", text: niceDate(o.date, { weekday: "short", month: "short", day: "numeric" }) + " · " + span(o.start, o.end) }),
+            el("div", { class: "small quiet", text: [t(OFFER_STATUS[o.status] || "waiting"), other ? span(o.suggestedStart, o.suggestedEnd) : "", o.note].filter(String).join(" · ") })),
+          other ? el("div", { class: "btn-row" },
+            el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("decline"), click: function () { staffDo("decideOffer", { id: o.id, accept: false }); } }),
+            el("button", { class: "btn small-btn main-action", type: "button", disabled: S.busy, text: t("accept"), click: function () { staffDo("decideOffer", { id: o.id, accept: true }); } }))
+            : (o.status === "offered" ? el("button", { class: "tick", type: "button", "aria-label": t("cancel_offer"), click: function () { staffDo("cancelOffer", { id: o.id }); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)) : null));
+      }) : null,
+      p.daysOff.length ? el("div", { class: "room", text: t("days_off") }) : null,
+      p.daysOff.map(function (x) {
+        return el("div", { class: "row" },
+          el("div", { class: "grow" }, el("div", { class: "title", text: rangeText(x.from, x.to) }), el("div", { class: "small quiet", text: [t("off_" + x.type), x.paid ? t("paid") : t("unpaid"), x.note].filter(String).join(" · ") })),
+          el("button", { class: "tick", type: "button", "aria-label": t("remove_day_off"), click: function () { staffDo("removeTimeOff", { id: x.id }); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)));
+      }),
+      el("div", { class: "row" }, el("span", { class: "grow small quiet", text: t("year_total", { y: today.slice(0, 4), h: hoursText(p.year.hours), m: money(p.year.paid) }) })),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn", type: "button", text: t("day_off"), click: function () { S.note = ""; S.form = { member: p.id, from: today, to: today, type: "vacation", paid: true, note: "" }; S.sheet = { kind: "dayoff", person: p }; render(); } }),
+        el("button", { class: "btn main-action", type: "button", text: t("suggest_hours"), click: function () { S.note = ""; S.form = { member: p.id, date: "", start: "09:00", end: "13:00", note: "" }; S.sheet = { kind: "offer", person: p }; render(); } })));
+  }
+  function staffCards() { return S.staff ? S.staff.people.map(staffCard) : null; }
+
+  // Requests from "We're out of", waiting for an admin, at the top of the shopping list.
+  function requestsCard(v) {
+    var list = v.requests || [];
+    if (!list.length) return null;
+    return el("section", { class: "card attention" },
+      el("div", { class: "card-top" }, el("h2", { text: t("requests") }), el("span", { class: "chip", text: String(list.length) })),
+      list.map(function (r) {
+        var x = r.item ? itemOf(r.item) : null;
+        return el("div", { class: "row wrap" },
+          el("div", { class: "grow" }, el("div", { class: "title", text: x ? itemName(x) : r.text }), el("div", { class: "small quiet", text: r.by })),
+          el("div", { class: "btn-row" },
+            el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("decline"), click: function () { shopDo("decideRequest", { id: r.id, approve: false }); } }),
+            el("button", { class: "btn small-btn main-action", type: "button", disabled: S.busy, text: t("approve"), click: function () { shopDo("decideRequest", { id: r.id, approve: true }); } })));
+      }));
   }
 
   // ---- shopping (admins; owner, December 22, 2026): stores, products with a main and a backup store and an aisle at each
@@ -901,6 +1067,7 @@
     var shown = keys.filter(function (k) { return !one || S.shopStore === k; });
     var after = later.filter(function (r) { return !one || r.store === S.shopStore || r.notFoundAt.indexOf(S.shopStore) > -1; }).sort(byRow);
     return [
+      requestsCard(v),
       v.list.length ? el("div", { class: "span" }, storeFilter(counts)) : null,
       shown.length || after.length ? null : el("section", { class: "card" }, el("div", { class: "row quiet", text: t("list_empty") })),
       shown.map(function (k) { return storeCard(k, groups[k], one); }),
@@ -1212,6 +1379,118 @@
                 S.kind = tf.frequency === "one-time" ? "task" : "routine";
                 S.sheet = null; S.form = {}; render(); loadLibrary(); S.day = null;
               }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+          } }))
+      ];
+    }
+    if (sh.kind === "othertime") {
+      var ot = S.form;
+      return [
+        el("h2", { text: t("other_time") }),
+        el("div", { class: "small quiet", text: niceDate(sh.offer.date, { weekday: "long", day: "numeric", month: "long" }) + " · " + span(sh.offer.start, sh.offer.end) }),
+        el("label", { for: "ot-start", text: t("from_time") }),
+        el("input", { id: "ot-start", type: "time", value: ot.start || "", input: function (e) { ot.start = e.target.value; } }),
+        el("label", { for: "ot-end", text: t("to_time") }),
+        el("input", { id: "ot-end", type: "time", value: ot.end || "", input: function (e) { ot.end = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("send"), click: function () {
+            workDo("answerOffer", { id: sh.offer.id, answer: "other", start: ot.start, end: ot.end }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "outof") {
+      var oq = (S.form.q || "").trim(), ol = oq.toLowerCase();
+      var named = function (x) { return S.lang === "es" && x.nameEs ? x.nameEs : x.name; };
+      var matches = (S.outOfItems || []).filter(function (x) { return ol && (x.name + " " + (x.nameEs || "")).toLowerCase().indexOf(ol) > -1; }).slice(0, 12);
+      var exact = matches.some(function (x) { return x.name.toLowerCase() === ol || (x.nameEs || "").toLowerCase() === ol; });
+      var report = function (data) {
+        if (S.busy) return;
+        S.busy = true; render();
+        api("outOf", data).then(function (j) { S.busy = false; S.note = j.ok ? t(j.already ? "already_asked" : "sent") : errorText(j); S.form.q = ""; render(); })
+          .catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+      };
+      return [
+        el("h2", { text: t("out_of") }),
+        el("input", { id: "outof-q", type: "text", maxlength: "80", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: S.form.q || "", input: function (e) { S.form.q = e.target.value; S.note = ""; render(); } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        matches.map(function (x) {
+          return el("button", { class: "row plain", type: "button", disabled: S.busy, click: function () { report({ item: x.id }); } },
+            el("span", { class: "grow title", text: named(x) }), icon(ICONS.plus, 20));
+        }),
+        oq && !exact ? el("button", { class: "btn wide", type: "button", disabled: S.busy, text: t("send_named", { name: oq }), click: function () { report({ text: oq }); } }) : null,
+        el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
+      ];
+    }
+    if (sh.kind === "hours") {
+      var hf = S.form;
+      return [
+        el("h2", { text: sh.person.name }),
+        el("label", { for: "h-date", text: t("on_date") }),
+        el("input", { id: "h-date", type: "date", value: hf.date || "", input: function (e) { hf.date = e.target.value; } }),
+        el("label", { for: "h-n", text: t("hours") }),
+        el("input", { id: "h-n", type: "number", inputmode: "decimal", min: "0", max: "16", step: "0.25", value: hf.hours, input: function (e) { hf.hours = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            staffDo("logHours", { member: hf.member, date: hf.date, hours: hf.hours }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "rate") {
+      var rf = S.form;
+      return [
+        el("h2", { text: sh.person.name }),
+        el("label", { for: "r-rate", text: t("rate_per_hour") }),
+        el("input", { id: "r-rate", type: "number", inputmode: "decimal", min: "0", step: "0.25", value: rf.rate, input: function (e) { rf.rate = e.target.value; } }),
+        el("label", { for: "r-from", text: t("from_day") }),
+        el("input", { id: "r-from", type: "date", value: rf.from || "", input: function (e) { rf.from = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            staffDo("setRate", { member: rf.member, rate: rf.rate, from: rf.from }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "dayoff") {
+      var df = S.form;
+      return [
+        el("h2", { text: t("day_off") + " · " + sh.person.name }),
+        el("label", { for: "d-from", text: t("from_day") }),
+        el("input", { id: "d-from", type: "date", value: df.from || "", input: function (e) { df.from = e.target.value; if (!df.to || df.to < df.from) { df.to = df.from; render(); } } }),
+        el("label", { for: "d-to", text: t("to_day") }),
+        el("input", { id: "d-to", type: "date", value: df.to || "", input: function (e) { df.to = e.target.value; } }),
+        pills([["vacation", t("off_vacation")], ["sick", t("off_sick")], ["holiday", t("off_holiday")]], df.type, function (v) { df.type = v; render(); }),
+        pills([[true, t("paid")], [false, t("unpaid")]], df.paid, function (v) { df.paid = v; render(); }),
+        el("label", { for: "d-note", text: t("note") }),
+        el("input", { id: "d-note", type: "text", maxlength: "200", autocomplete: "off", value: df.note || "", input: function (e) { df.note = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            staffDo("addTimeOff", { member: df.member, from: df.from, to: df.to, type: df.type, paid: df.paid, note: df.note }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "offer") {
+      var of = S.form, today = S.staff.today, choices = [];
+      for (var i = 0; choices.length < 12 && i < 16; i++) { var d = addIso(today, i); if (weekdayOf(d) !== 6) choices.push(d); }
+      return [
+        el("h2", { text: t("suggest_hours") + " · " + sh.person.name }),
+        pills(choices.map(function (d) { return [d, dayLabel(d, today)]; }), of.date, function (d) { of.date = d; render(); }),
+        el("label", { for: "o-start", text: t("from_time") }),
+        el("input", { id: "o-start", type: "time", value: of.start || "", input: function (e) { of.start = e.target.value; } }),
+        el("label", { for: "o-end", text: t("to_time") }),
+        el("input", { id: "o-end", type: "time", value: of.end || "", input: function (e) { of.end = e.target.value; } }),
+        el("label", { for: "o-note", text: t("note") }),
+        el("input", { id: "o-note", type: "text", maxlength: "200", autocomplete: "off", value: of.note || "", input: function (e) { of.note = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy || !of.date, text: t("send"), click: function () {
+            staffDo("offerHours", { member: of.member, date: of.date, start: of.start, end: of.end, note: of.note }, function (j) { if (j.ok) { of.date = ""; S.note = t("sent"); } else S.note = errorText(j); });
           } }))
       ];
     }

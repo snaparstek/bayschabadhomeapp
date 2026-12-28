@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '20';
+var BUILD = '21';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -31,10 +31,11 @@ var TABS = {
   'Rooms': ['id', 'name en', 'name es', 'order', 'floor'],
   'Tasks': ['id', 'title en', 'title es', 'area', 'category', 'room', 'about', 'type', 'frequency', 'anchor type', 'anchor value', 'lead days', 'pinned count', 'weight', 'default owner', 'parent task', 'deadline', 'urgency', 'active', 'created by', 'created on', 'notes'],
   'Schedule': ['id', 'task id', 'date', 'week', 'owner', 'original owner', 'sent by', 'send mode', 'status', 'done at', 'done by', 'carried from', 'not-done decision', 'decided by', 'decided at'],
-  'Shifts': ['id', 'date', 'check in', 'check out', 'minutes', 'rate used', 'amount', 'edited by'],
-  'Rates': ['hourly rate', 'effective from', 'set by'],
-  'Pay weeks': ['week', 'total hours', 'total amount', 'paid', 'paid on', 'marked by'],
-  'Hour offers': ['id', 'date', 'start', 'end', 'offered by', 'status', 'suggested start', 'suggested end', 'answered at', 'admin decision', 'note'],
+  'Shifts': ['id', 'member id', 'date', 'hours', 'rate used', 'amount', 'entered by', 'entered at', 'edited by'],
+  'Rates': ['member id', 'hourly rate', 'effective from', 'set by'],
+  'Pay weeks': ['member id', 'week', 'total hours', 'total amount', 'paid', 'paid on', 'marked by'],
+  'Hour offers': ['id', 'member id', 'date', 'start', 'end', 'offered by', 'status', 'suggested start', 'suggested end', 'answered at', 'admin decision', 'note'],
+  'Time off': ['id', 'member id', 'from', 'to', 'type', 'paid', 'entered by', 'note'],
   'Appointments': ['id', 'type', 'title', 'about', 'provider', 'date and time', 'place', 'owner', 'status', 'book-by date', 'lead days', 'calendar event ids'],
   'Returns': ['id', 'item', 'store', 'return-by date', 'drop-off place', 'label file link', 'status', 'task id', 'added by', 'returned on'],
   'Trips': ['id', 'name', 'start date', 'end date', 'who is going'],
@@ -48,7 +49,7 @@ var TABS = {
   'Dish ingredients': ['dish id', 'item id', 'quantity', 'unit'],
   'Menus': ['id', 'date', 'meal type', 'course', 'dish id', 'for whom'],
   'Items': ['id', 'name en', 'name es', 'usual store', 'category', 'usual quantity', 'backup store', 'every week', 'active', 'aisles'],
-  'Shopping': ['id', 'item', 'quantity', 'store', 'source', 'source id', 'requested by', 'approval', 'decided by', 'decided at', 'status', 'order id', 'added by', 'bought on', 'week', 'not found at', 'pushed on'],
+  'Shopping': ['id', 'item', 'quantity', 'store', 'source', 'source id', 'requested by', 'approval', 'decided by', 'decided at', 'status', 'order id', 'added by', 'bought on', 'week', 'not found at', 'pushed on', 'request text'],
   'Stores': ['name', 'order', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to', 'group', 'active', 'aisles'],
   'Orders': ['id', 'store', 'items', 'email text', 'sent at', 'sent by', 'status'],
   'Messages': ['to', 'channel', 'type', 'content', 'send at', 'sent at', 'status'],
@@ -128,7 +129,23 @@ var ROUTES = {
   saveStore: { who: 'admin',  run: saveStore_ },
   shopOff:   { who: 'admin',  run: shopOff_ },
   setAisle:  { who: 'admin',  run: setAisle_ },
-  sayAisles: { who: 'admin',  run: sayAisles_, ownLock: true }
+  sayAisles: { who: 'admin',  run: sayAisles_, ownLock: true },
+  // staff (build 21): her own hours and answers; the rate, pay and days off are for admins only
+  myWork:       { who: 'any',   run: myWork_ },
+  logHours:     { who: 'any',   run: logHours_ },
+  answerOffer:  { who: 'any',   run: answerOffer_ },
+  staff:        { who: 'admin', run: staff_ },
+  setRate:      { who: 'admin', run: setRate_ },
+  markPaid:     { who: 'admin', run: markPaid_ },
+  offerHours:   { who: 'admin', run: offerHours_ },
+  cancelOffer:  { who: 'admin', run: cancelOffer_ },
+  decideOffer:  { who: 'admin', run: decideOffer_ },
+  addTimeOff:   { who: 'admin', run: addTimeOff_ },
+  removeTimeOff: { who: 'admin', run: removeTimeOff_ },
+  // "We're out of" (build 21): anyone signed in reports; admins approve
+  outOfItems:   { who: 'any',   run: outOfItems_ },
+  outOf:        { who: 'any',   run: outOf_ },
+  decideRequest: { who: 'admin', run: decideRequest_ }
 };
 
 function doPost(e) {
@@ -798,7 +815,8 @@ function workDays_(week, from) {
 }
 
 /** Lays out one week: every active task gets its rows for that week if it does not have them yet. Never touches a past day. */
-function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
+function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added, work) {
+  work = work || { off: {}, coming: {} };
   var days = workDays_(week, today);
   if (!days.length) return;
   var load = loads_(sc, weightOf, week);
@@ -810,7 +828,7 @@ function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
   tasks.forEach(function (t) {
     if (!t.active || t.parent || !activePeople[t.owner]) return;     // a step goes with its task, never on its own
     var put = function (d) {
-      if (!d) return;
+      if (!d || work.off[t.owner + '|' + d]) return;                 // nothing of a person's goes on their day off
       var row = { id: 'S' + d.replace(/-/g, '') + '-' + (sc.list.length + 1), task: t.id, date: d, week: week, owner: t.owner, original: '', status: 'open', decision: '', fresh: true };
       sc.list.push(row); added.push(row);
       seen[t.id + '|' + d] = 1; seen[t.id] = 1; ever[t.id] = 1;
@@ -819,7 +837,12 @@ function layOutWeek_(week, today, tasks, sc, activePeople, weightOf, added) {
     if (t.frequency === 'daily') { days.forEach(function (d) { if (!seen[t.id + '|' + d]) put(d); }); return; }
     var own = custom_(t.frequency);
     // the day a task goes on when any day of the week will do: the lightest, or the first for one marked urgent or start of the week
-    var pick = function () { return t.urgency ? days[0] : lightest_(days, load, t.owner); };
+    // a staff member's flexible tasks go on days she is coming, when she has accepted hours that week (build 21)
+    var mine = days.filter(function (d) { return !work.off[t.owner + '|' + d]; });
+    var coming = work.coming[t.owner + '|' + week];
+    var flex = coming ? mine.filter(function (d) { return coming[d]; }) : mine;
+    if (!flex.length) flex = mine;
+    var pick = function () { return !flex.length ? '' : (t.urgency ? flex[0] : lightest_(flex, load, t.owner)); };
     if ((own && own.unit === 'year') || (t.anchor && (t.frequency === 'yearly' || (t.frequency === 'one-time' && !t.date)))) {
       // tied to a time of year, or so many times a year: on the working day it is due, or the one before (build 20)
       if (t.frequency === 'one-time') {
@@ -923,9 +946,9 @@ function plan_() {
       setCell_(sc.t, r.row, 'not-done decision', 'comes again');
     }
   });
-  var added = [], week = weekStart_(today);
-  layOutWeek_(week, today, tk.list, sc, activePeople, weightOf, added);
-  layOutWeek_(addDays_(week, 7), today, tk.list, sc, activePeople, weightOf, added);
+  var added = [], week = weekStart_(today), work = workDaysOf_();
+  layOutWeek_(week, today, tk.list, sc, activePeople, weightOf, added, work);
+  layOutWeek_(addDays_(week, 7), today, tk.list, sc, activePeople, weightOf, added, work);
   var first = sc.t.sheet.getLastRow() + 1;
   appendRows_(sc.t, added.map(function (r) { return { id: r.id, 'task id': r.task, date: r.date, week: r.week, owner: r.owner, status: 'open' }; }));
   added.forEach(function (r, i) { r.row = first + i; });
@@ -1473,6 +1496,347 @@ function turnOffRecordingCleanup() {
   });
 }
 
+// ---------------------------------------------------------------- staff: hours, suggested hours, rate and pay, days off (build 21)
+/*
+ * From the plan (phase 3) and the owner's comments on the mockups (December 11, 2026). Maria, and any other staff member,
+ * enters the hours she came for a day (no clock): half-hour steps, or a typed number such as 4.5. Pay is those hours times
+ * the rate in effect on that day. Admins set the rate, see the weekly pay and mark a week paid; the rate and the pay never
+ * reach a staff member. Admins suggest hours on given days; she answers Accept, Other time or Can't, and once she has
+ * answered the suggestion leaves her screen ("I don't want her to see the accepted hours or not"). Admins enter her days
+ * off. Her flexible tasks go only on days she is coming, and nothing of hers goes on a day off.
+ */
+var OFF_TYPES = ['vacation', 'sick', 'holiday'];
+function staffOf_(id) {
+  var m = memberById_(members_().list, String(id || ''));
+  return m && m.active && m.role === 'member' ? m : null;
+}
+function shifts_() {
+  var t = table_('Shifts', ['id', 'member id', 'date', 'hours', 'rate used', 'amount', 'entered by', 'entered at', 'edited by']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, member: String(v[t.col['member id']] || '').trim(), date: cellDate_(v[t.col.date]), hours: Number(v[t.col.hours]) || 0,
+      rate: Number(v[t.col['rate used']]) || 0, amount: Number(v[t.col.amount]) || 0 });
+  }
+  return { t: t, list: list };
+}
+function rates_() {
+  var t = table_('Rates', ['member id', 'hourly rate', 'effective from', 'set by']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], member = String(v[t.col['member id']] || '').trim(), from = cellDate_(v[t.col['effective from']]);
+    if (member && from) list.push({ member: member, rate: Number(v[t.col['hourly rate']]) || 0, from: from });
+  }
+  list.sort(function (a, b) { return a.from < b.from ? -1 : (a.from > b.from ? 1 : 0); });
+  return { t: t, list: list };
+}
+function rateOn_(rates, member, iso) {
+  var rate = 0;
+  rates.list.forEach(function (x) { if (x.member === member && x.from <= iso) rate = x.rate; });
+  return rate;
+}
+function payWeeks_() {
+  var t = table_('Pay weeks', ['member id', 'week', 'total hours', 'total amount', 'paid', 'paid on', 'marked by']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], member = String(v[t.col['member id']] || '').trim(), week = cellDate_(v[t.col.week]);
+    if (member && week) list.push({ row: r + 1, member: member, week: week, hours: Number(v[t.col['total hours']]) || 0, amount: Number(v[t.col['total amount']]) || 0,
+      paid: String(v[t.col.paid]).trim().toLowerCase() === 'yes', paidOn: cellDate_(v[t.col['paid on']]) });
+  }
+  return { t: t, list: list };
+}
+function offers_() {
+  var t = table_('Hour offers', ['id', 'member id', 'date', 'start', 'end', 'offered by', 'status', 'suggested start', 'suggested end', 'answered at', 'admin decision', 'note']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, member: String(v[t.col['member id']] || '').trim(), date: cellDate_(v[t.col.date]), start: timeText_(v[t.col.start]), end: timeText_(v[t.col.end]),
+      status: String(v[t.col.status] || '').trim(), suggestedStart: timeText_(v[t.col['suggested start']]), suggestedEnd: timeText_(v[t.col['suggested end']]),
+      note: cellText_(v[t.col.note]) });
+  }
+  return { t: t, list: list };
+}
+function timeOff_() {
+  var t = table_('Time off', ['id', 'member id', 'from', 'to', 'type', 'paid', 'entered by', 'note']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    var from = cellDate_(v[t.col.from]), to = cellDate_(v[t.col.to]) || from;
+    if (from) list.push({ row: r + 1, id: id, member: String(v[t.col['member id']] || '').trim(), from: from, to: to < from ? from : to,
+      type: String(v[t.col.type] || '').trim(), paid: String(v[t.col.paid]).trim().toLowerCase() === 'yes', note: cellText_(v[t.col.note]) });
+  }
+  return { t: t, list: list };
+}
+/** A time of day as "HH:MM". The Sheet may hand back a time it read as a date. */
+function timeText_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'HH:mm');
+  var m = /^(\d{1,2}):(\d{2})/.exec(String(v == null ? '' : v).replace(/^'/, '').trim());
+  return m && +m[1] < 24 && +m[2] < 60 ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+function isTime_(v) { return typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v); }
+/** Hours for a day: more than 0, at most 16, in quarter hours (typed as 4.5 or 4,5). */
+function hoursOf_(v) {
+  var h = Number(String(v == null ? '' : v).replace(',', '.'));
+  return isFinite(h) && h >= 0 && h <= 16 && Math.abs(h * 4 - Math.round(h * 4)) < 1e-9 ? Math.round(h * 4) / 4 : -1;
+}
+function money_(n) { return Math.round(n * 100) / 100; }
+
+/** What a staff member sees of her work: the hours she entered lately, suggested hours waiting for her answer, her days off. */
+function myWork_(c) {
+  var today = today_(), me = c.me.id;
+  var hours = shifts_().list.filter(function (s) { return s.member === me && s.hours > 0 && s.date >= addDays_(today, -30); })
+    .map(function (s) { return { date: s.date, hours: s.hours }; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  var offers = offers_().list.filter(function (o) { return o.member === me && o.status === 'offered' && o.date >= today; })
+    .map(function (o) { return { id: o.id, date: o.date, start: o.start, end: o.end, note: o.note }; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var off = timeOff_().list.filter(function (x) { return x.member === me && x.to >= today; })
+    .map(function (x) { return { from: x.from, to: x.to, type: x.type }; }).sort(function (a, b) { return a.from < b.from ? -1 : 1; });
+  return { ok: true, today: today, hours: hours, offers: offers, daysOff: off };
+}
+
+/** Hours for one day: a staff member's own, or, for an admin, any staff member's. 0 takes the day away. */
+function logHours_(c) {
+  var b = c.body, today = today_(), admin = c.me.role === 'admin';
+  var member = admin ? staffOf_(b.member) : (c.me.role === 'member' ? c.me : null);
+  if (!member) return fail_('no_such_person');
+  var date = String(b.date || '');
+  if (!isIso_(date) || date > today || date < addDays_(today, admin ? -366 : -30)) return fail_('bad_date');
+  var hours = hoursOf_(b.hours);
+  if (hours < 0) return fail_('bad_hours');
+  var sh = shifts_(), rate = rateOn_(rates_(), member.id, date);
+  var paid = payWeeks_().list.some(function (w) { return w.member === member.id && w.week === weekStart_(date) && w.paid; });
+  if (paid && !admin) return fail_('week_paid');
+  var was = sh.list.filter(function (s) { return s.member === member.id && s.date === date; })[0];
+  if (was) {
+    setCell_(sh.t, was.row, 'hours', hours);
+    setCell_(sh.t, was.row, 'rate used', rate);
+    setCell_(sh.t, was.row, 'amount', money_(hours * rate));
+    setCell_(sh.t, was.row, 'edited by', c.me.id);
+  } else if (hours > 0) {
+    appendRows_(sh.t, [{ id: newId_('H', sh.list), 'member id': member.id, date: date, hours: hours, 'rate used': rate, amount: money_(hours * rate), 'entered by': c.me.id, 'entered at': stamp_() }]);
+  }
+  return admin ? staff_(c) : myWork_(c);
+}
+
+/** For admins: each staff member's hours and pay by week, rate, suggested hours with their answers, days off, and the year so far. */
+function staff_(c) {
+  var today = today_(), year = today.slice(0, 4), names = {};
+  var all = members_().list;
+  all.forEach(function (m) { names[m.id] = m.name; });
+  var sh = shifts_().list, rates = rates_(), weeks = payWeeks_().list, offers = offers_().list, off = timeOff_().list;
+  var people = all.filter(function (m) { return m.active && m.role === 'member'; }).map(function (m) {
+    var mine = sh.filter(function (s) { return s.member === m.id && s.hours > 0; });
+    var byWeek = {};
+    mine.forEach(function (s) {
+      var w = weekStart_(s.date);
+      if (!byWeek[w]) byWeek[w] = { week: w, hours: 0, amount: 0, days: [] };
+      byWeek[w].hours += s.hours; byWeek[w].amount = money_(byWeek[w].amount + s.amount);
+      byWeek[w].days.push({ date: s.date, hours: s.hours, amount: s.amount });
+    });
+    weeks.forEach(function (w) { if (w.member === m.id && byWeek[w.week]) { byWeek[w.week].paid = w.paid; byWeek[w.week].paidOn = w.paidOn; } });
+    var list = Object.keys(byWeek).sort().reverse().slice(0, 12).map(function (k) {
+      var w = byWeek[k];
+      w.days.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      return { week: w.week, hours: w.hours, amount: w.amount, paid: !!w.paid, paidOn: w.paidOn || '', days: w.days };
+    });
+    var thisYear = weeks.filter(function (w) { return w.member === m.id && w.paid && w.week.slice(0, 4) === year; });
+    var rate = rateOn_(rates, m.id, today), from = '';
+    rates.list.forEach(function (x) { if (x.member === m.id && x.from <= today) from = x.from; });
+    return {
+      id: m.id, name: m.name, rate: rate, rateFrom: from,
+      weeks: list,
+      offers: offers.filter(function (o) { return o.member === m.id && o.status !== 'cancelled' && o.date >= addDays_(today, -7); })
+        .map(function (o) { return { id: o.id, date: o.date, start: o.start, end: o.end, status: o.status, suggestedStart: o.suggestedStart, suggestedEnd: o.suggestedEnd, note: o.note }; })
+        .sort(function (a, b) { return a.date < b.date ? -1 : 1; }),
+      daysOff: off.filter(function (x) { return x.member === m.id && x.to >= addDays_(today, -60); })
+        .map(function (x) { return { id: x.id, from: x.from, to: x.to, type: x.type, paid: x.paid, note: x.note }; }).sort(function (a, b) { return a.from < b.from ? -1 : 1; }),
+      year: { hours: thisYear.reduce(function (n, w) { return n + w.hours; }, 0), paid: money_(thisYear.reduce(function (n, w) { return n + w.amount; }, 0)) }
+    };
+  });
+  return { ok: true, today: today, people: people };
+}
+
+/** A staff member's hourly rate from a day on. Hours from that day on that are not in a paid week are counted again at it. */
+function setRate_(c) {
+  var b = c.body, m = staffOf_(b.member);
+  if (!m) return fail_('no_such_person');
+  var rate = Number(String(b.rate == null ? '' : b.rate).replace(',', '.'));
+  if (!(rate > 0 && rate <= 500)) return fail_('bad_rate');
+  rate = money_(rate);
+  var from = b.from ? String(b.from) : today_();
+  if (!isIso_(from)) return fail_('bad_date');
+  appendRows_(rates_().t, [{ 'member id': m.id, 'hourly rate': rate, 'effective from': from, 'set by': c.me.id }]);
+  var rates = rates_(), sh = shifts_(), paid = {};
+  payWeeks_().list.forEach(function (w) { if (w.member === m.id && w.paid) paid[w.week] = 1; });
+  sh.list.forEach(function (s) {
+    if (s.member !== m.id || s.date < from || paid[weekStart_(s.date)]) return;
+    var r = rateOn_(rates, m.id, s.date);
+    setCell_(sh.t, s.row, 'rate used', r);
+    setCell_(sh.t, s.row, 'amount', money_(s.hours * r));
+  });
+  return staff_(c);
+}
+
+/** A week paid, or not paid after all. Its totals are written as they stand. */
+function markPaid_(c) {
+  var b = c.body, m = staffOf_(b.member), week = String(b.week || '');
+  if (!m) return fail_('no_such_person');
+  if (!isIso_(week) || weekStart_(week) !== week) return fail_('bad_week');
+  var mine = shifts_().list.filter(function (s) { return s.member === m.id && weekStart_(s.date) === week; });
+  var hours = mine.reduce(function (n, s) { return n + s.hours; }, 0), amount = money_(mine.reduce(function (n, s) { return n + s.amount; }, 0));
+  var pw = payWeeks_(), was = pw.list.filter(function (w) { return w.member === m.id && w.week === week; })[0];
+  var fields = { 'total hours': hours, 'total amount': amount, paid: b.paid === false ? 'no' : 'yes', 'paid on': b.paid === false ? '' : today_(), 'marked by': c.me.id };
+  if (was) Object.keys(fields).forEach(function (k) { setCell_(pw.t, was.row, k, fields[k]); });
+  else { fields['member id'] = m.id; fields.week = week; appendRows_(pw.t, [fields]); }
+  return staff_(c);
+}
+
+/** Admins suggest hours on a day; the staff member answers on her own screen. */
+function offerHours_(c) {
+  var b = c.body, m = staffOf_(b.member), date = String(b.date || '');
+  if (!m) return fail_('no_such_person');
+  if (!isIso_(date) || date < today_()) return fail_('bad_date');
+  if (dayOff_(date)) return fail_('day_off');
+  var start = String(b.start || ''), end = String(b.end || '');
+  if (!isTime_(start) || !isTime_(end) || end <= start) return fail_('bad_time');
+  var of = offers_();
+  appendRows_(of.t, [{ id: newId_('O', of.list), 'member id': m.id, date: date, start: "'" + start, end: "'" + end, 'offered by': c.me.id, status: 'offered', note: plain_(b.note, 200) }]);
+  return staff_(c);
+}
+function cancelOffer_(c) {
+  var of = offers_(), o = of.list.filter(function (x) { return x.id === String(c.body.id || ''); })[0];
+  if (!o) return fail_('no_such_offer');
+  setCell_(of.t, o.row, 'status', 'cancelled');
+  return staff_(c);
+}
+/** A staff member's answer to suggested hours: accept, can't, or another time. */
+function answerOffer_(c) {
+  var b = c.body, of = offers_(), o = of.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!o || o.member !== c.me.id || o.status !== 'offered') return fail_('no_such_offer');
+  var answer = String(b.answer || '');
+  if (answer === 'accept') setCell_(of.t, o.row, 'status', 'accepted');
+  else if (answer === 'cant') setCell_(of.t, o.row, 'status', 'declined');
+  else if (answer === 'other') {
+    var start = String(b.start || ''), end = String(b.end || '');
+    if (!isTime_(start) || !isTime_(end) || end <= start) return fail_('bad_time');
+    setCell_(of.t, o.row, 'status', 'new time suggested');
+    setCell_(of.t, o.row, 'suggested start', "'" + start);
+    setCell_(of.t, o.row, 'suggested end', "'" + end);
+  } else return fail_('bad_answer');
+  setCell_(of.t, o.row, 'answered at', stamp_());
+  return myWork_(c);
+}
+/** An admin takes or turns down the other time a staff member suggested. */
+function decideOffer_(c) {
+  var b = c.body, of = offers_(), o = of.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!o || o.status !== 'new time suggested') return fail_('no_such_offer');
+  if (b.accept === true) {
+    setCell_(of.t, o.row, 'start', "'" + o.suggestedStart);
+    setCell_(of.t, o.row, 'end', "'" + o.suggestedEnd);
+    setCell_(of.t, o.row, 'status', 'accepted');
+    setCell_(of.t, o.row, 'admin decision', 'accepted');
+  } else {
+    setCell_(of.t, o.row, 'status', 'declined');
+    setCell_(of.t, o.row, 'admin decision', 'declined');
+  }
+  return staff_(c);
+}
+function addTimeOff_(c) {
+  var b = c.body, m = staffOf_(b.member);
+  if (!m) return fail_('no_such_person');
+  var from = String(b.from || ''), to = String(b.to || b.from || '');
+  if (!isIso_(from) || !isIso_(to) || to < from || dayNum_(to) - dayNum_(from) > 120) return fail_('bad_date');
+  var type = OFF_TYPES.indexOf(b.type) > -1 ? b.type : 'vacation';
+  var off = timeOff_();
+  appendRows_(off.t, [{ id: newId_('V', off.list), 'member id': m.id, from: from, to: to, type: type, paid: b.paid ? 'yes' : 'no', 'entered by': c.me.id, note: plain_(b.note, 200) }]);
+  // her open rows on those days are taken away; flexible ones are laid out again on other days
+  var sc = schedule_(), today = today_();
+  sc.list.forEach(function (r) {
+    if (r.owner === m.id && r.status === 'open' && r.date >= today && r.date >= from && r.date <= to) {
+      setCell_(sc.t, r.row, 'status', 'moved'); setCell_(sc.t, r.row, 'not-done decision', 'rescheduled');
+    }
+  });
+  return staff_(c);
+}
+function removeTimeOff_(c) {
+  var off = timeOff_(), x = off.list.filter(function (y) { return y.id === String(c.body.id || ''); })[0];
+  if (!x) return fail_('no_such_day_off');
+  setCell_(off.t, x.row, 'id', '');
+  setCell_(off.t, x.row, 'note', plain_('removed ' + stamp_(), 200));
+  return staff_(c);
+}
+/** Days off, and the days each staff member has accepted hours, for laying out tasks. */
+function workDaysOf_() {
+  var out = { off: {}, coming: {} };
+  try {
+    timeOff_().list.forEach(function (x) { for (var d = x.from; d <= x.to; d = addDays_(d, 1)) out.off[x.member + '|' + d] = 1; });
+    offers_().list.forEach(function (o) {
+      if (o.status !== 'accepted' || !o.date) return;
+      var k = o.member + '|' + weekStart_(o.date);
+      (out.coming[k] = out.coming[k] || {})[o.date] = 1;
+    });
+  } catch (e) {}
+  return out;
+}
+
+// ---------------------------------------------------------------- "We're out of" (build 21)
+/*
+ * Maria reports that the house is out of something: a product picked from the list, or typed. It reaches the shopping list
+ * as a request; only once an admin approves it is it something to buy. An admin's own report goes straight on the list.
+ */
+function outOfItems_(c) {
+  return { ok: true, items: items_().list.filter(function (x) { return x.active; }).map(function (x) { return { id: x.id, name: x.name, nameEs: x.nameEs }; }) };
+}
+function outOf_(c) {
+  var b = c.body, it = items_();
+  var x = it.list.filter(function (i) { return i.id === String(b.item || '') && i.active; })[0];
+  var text = String(b.text == null ? '' : b.text).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!x && !text) return fail_('no_such_item');
+  if (!x) x = it.list.filter(function (i) { return i.active && (i.name.toLowerCase() === text.toLowerCase() || i.nameEs.toLowerCase() === text.toLowerCase()); })[0];
+  var sh = shopping_(), admin = c.me.role === 'admin';
+  if (!x && admin) {                                            // an admin's typed report is a new product at once
+    var nid = newId_('I', it.list);
+    appendRows_(it.t, [{ id: nid, 'name en': plain_(text, 80), 'usual store': '', category: '', 'every week': 'no', active: 'yes' }]);
+    x = { id: nid, store: '', quantity: '' };
+  }
+  if (x && (onList_(sh, x.id) || sh.list.some(function (r) { return r.item === x.id && r.status === 'requested'; }))) return { ok: true, already: true };
+  var id = newId_('B', sh.list);
+  appendRows_(sh.t, [{ id: id, item: x ? x.id : '', quantity: x ? keepText_(x.quantity, 30) : '', store: x ? x.store : '', source: 'out-of report',
+    'requested by': c.me.id, approval: admin ? 'not needed' : 'pending', status: admin ? 'to buy' : 'requested', 'added by': c.me.id,
+    week: weekStart_(today_()), 'request text': x ? '' : keepText_(text, 80) }]);
+  return { ok: true };
+}
+/** An admin approves a request (it goes on the list; a typed one becomes a product if there is none of that name) or declines it. */
+function decideRequest_(c) {
+  var b = c.body, sh = shopping_();
+  var r = sh.list.filter(function (x) { return x.id === String(b.id || '') && x.status === 'requested'; })[0];
+  if (!r) return fail_('no_such_row');
+  setCell_(sh.t, r.row, 'decided by', c.me.id);
+  setCell_(sh.t, r.row, 'decided at', stamp_());
+  if (b.approve !== true) {
+    setCell_(sh.t, r.row, 'approval', 'declined');
+    setCell_(sh.t, r.row, 'status', 'removed');
+    return shopView_();
+  }
+  var it = items_(), item = it.list.filter(function (i) { return i.id === r.item; })[0];
+  if (!item && r.text) {
+    item = it.list.filter(function (i) { return i.name.toLowerCase() === r.text.toLowerCase() || i.nameEs.toLowerCase() === r.text.toLowerCase(); })[0];
+    if (!item) {
+      var nid = newId_('I', it.list);
+      appendRows_(it.t, [{ id: nid, 'name en': plain_(r.text, 80), 'usual store': '', category: '', 'every week': 'no', active: 'yes' }]);
+      item = { id: nid, store: '' };
+    }
+    setCell_(sh.t, r.row, 'item', item.id);
+    setCell_(sh.t, r.row, 'store', item.store);
+  }
+  setCell_(sh.t, r.row, 'approval', 'approved');
+  if (item && onList_(sh, item.id)) setCell_(sh.t, r.row, 'status', 'removed');     // already on the list
+  else setCell_(sh.t, r.row, 'status', 'to buy');
+  return shopView_();
+}
+
 // ---------------------------------------------------------------- shopping (owner, December 22, 2026; builds 16 and 19)
 /*
  * Stores, products and one running shopping list, for admins. A product has a main store and a backup store, and can
@@ -1512,14 +1876,14 @@ function items_() {
   return { t: t, list: list };
 }
 function shopping_() {
-  var t = table_('Shopping', ['id', 'item', 'quantity', 'store', 'source', 'status', 'added by', 'bought on', 'week', 'not found at', 'pushed on']);
+  var t = table_('Shopping', ['id', 'item', 'quantity', 'store', 'source', 'status', 'added by', 'bought on', 'week', 'not found at', 'pushed on', 'requested by', 'request text']);
   var list = [];
   for (var r = 1; r < t.values.length; r++) {
     var v = t.values[r], id = String(v[t.col.id] || '').trim();
     if (!id) continue;
     list.push({ row: r + 1, id: id, item: cellText_(v[t.col.item]), quantity: cellText_(v[t.col.quantity]), store: cellText_(v[t.col.store]),
       status: cellText_(v[t.col.status]) || 'to buy', week: cellDate_(v[t.col.week]), boughtOn: cellDate_(v[t.col['bought on']]),
-      pushed: cellDate_(v[t.col['pushed on']]),
+      pushed: cellDate_(v[t.col['pushed on']]), by: cellText_(v[t.col['requested by']]), text: cellText_(v[t.col['request text']]),
       notFoundAt: cellText_(v[t.col['not found at']]).split('|').map(function (x) { return x.trim(); }).filter(String) });
   }
   return { t: t, list: list };
@@ -1610,8 +1974,12 @@ function shopView_() {
   };
   sh.list.forEach(function (r) { if (r.status === 'to buy') show(r); });
   sh.list.forEach(function (r) { if (r.status === 'bought' && r.boughtOn === today) show(r); });     // bought today: still shown, ticked
+  var names = {};
+  members_().list.forEach(function (m) { names[m.id] = m.name; });
+  var requests = sh.list.filter(function (r) { return r.status === 'requested'; })
+    .map(function (r) { return { id: r.id, item: known[r.item] ? r.item : '', text: r.text, by: names[r.by] || '' }; });
   return {
-    ok: true, today: today,
+    ok: true, today: today, requests: requests,
     stores: st.list.map(function (x) { return { name: x.name, group: x.group, active: x.active, aisles: x.aisles }; }),
     items: it.list.map(function (x) {
       return { id: x.id, name: x.name, nameEs: x.nameEs, store: x.store, backup: x.backup, category: x.category, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active, aisles: x.aisles };
