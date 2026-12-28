@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '21';
+var BUILD = '22';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -45,10 +45,12 @@ var TABS = {
   'Guests': ['id', 'name', 'household size', 'phone', 'email', 'notes', 'source', 'active'],
   'Invitations': ['guest id', 'shabbos date', 'meal', 'status', 'called on', 'called by'],
   'Visits': ['guest id', 'date', 'meal'],
-  'Dishes': ['id', 'name en', 'name es', 'course', 'meal types', 'notes'],
+  'Dishes': ['id', 'name en', 'name es', 'course', 'meal types', 'notes', 'active'],
   'Dish ingredients': ['dish id', 'item id', 'quantity', 'unit'],
-  'Menus': ['id', 'date', 'meal type', 'course', 'dish id', 'for whom'],
-  'Items': ['id', 'name en', 'name es', 'usual store', 'category', 'usual quantity', 'backup store', 'every week', 'active', 'aisles'],
+  'Menus': ['id', 'date', 'meal type', 'course', 'dish id', 'for whom', 'template id'],
+  'Templates': ['id', 'kind', 'name', 'notes', 'last used', 'made from'],
+  'Menu templates': ['template id', 'day', 'meal type', 'course', 'dish id', 'for whom'],
+  'Items': ['id', 'name en', 'name es', 'usual store', 'category', 'usual quantity', 'backup store', 'every week', 'active', 'aisles', 'staple', 'minimum', 'kept where'],
   'Shopping': ['id', 'item', 'quantity', 'store', 'source', 'source id', 'requested by', 'approval', 'decided by', 'decided at', 'status', 'order id', 'added by', 'bought on', 'week', 'not found at', 'pushed on', 'request text'],
   'Stores': ['name', 'order', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to', 'group', 'active', 'aisles'],
   'Orders': ['id', 'store', 'items', 'email text', 'sent at', 'sent by', 'status'],
@@ -145,7 +147,15 @@ var ROUTES = {
   // "We're out of" (build 21): anyone signed in reports; admins approve
   outOfItems:   { who: 'any',   run: outOfItems_ },
   outOf:        { who: 'any',   run: outOf_ },
-  decideRequest: { who: 'admin', run: decideRequest_ }
+  decideRequest: { who: 'admin', run: decideRequest_ },
+  kitchen:        { who: 'admin', run: kitchen_ },
+  saveDish:       { who: 'admin', run: saveDish_ },
+  addToMenu:      { who: 'admin', run: addToMenu_ },
+  removeFromMenu: { who: 'admin', run: removeFromMenu_ },
+  saveTemplate:   { who: 'admin', run: saveTemplate_ },
+  useTemplate:    { who: 'admin', run: useTemplate_ },
+  removeTemplate: { who: 'admin', run: removeTemplate_ },
+  setStaple:      { who: 'admin', run: setStaple_ }
 };
 
 function doPost(e) {
@@ -1787,7 +1797,7 @@ function workDaysOf_() {
  * as a request; only once an admin approves it is it something to buy. An admin's own report goes straight on the list.
  */
 function outOfItems_(c) {
-  return { ok: true, items: items_().list.filter(function (x) { return x.active; }).map(function (x) { return { id: x.id, name: x.name, nameEs: x.nameEs }; }) };
+  return { ok: true, items: items_().list.filter(function (x) { return x.active; }).map(function (x) { return { id: x.id, name: x.name, nameEs: x.nameEs, staple: x.staple }; }) };
 }
 function outOf_(c) {
   var b = c.body, it = items_();
@@ -1803,7 +1813,7 @@ function outOf_(c) {
   }
   if (x && (onList_(sh, x.id) || sh.list.some(function (r) { return r.item === x.id && r.status === 'requested'; }))) return { ok: true, already: true };
   var id = newId_('B', sh.list);
-  appendRows_(sh.t, [{ id: id, item: x ? x.id : '', quantity: x ? keepText_(x.quantity, 30) : '', store: x ? x.store : '', source: 'out-of report',
+  appendRows_(sh.t, [{ id: id, item: x ? x.id : '', quantity: x ? keepText_(x.quantity, 30) : '', store: x ? x.store : '', source: x && x.staple ? 'low report' : 'out-of report',
     'requested by': c.me.id, approval: admin ? 'not needed' : 'pending', status: admin ? 'to buy' : 'requested', 'added by': c.me.id,
     week: weekStart_(today_()), 'request text': x ? '' : keepText_(text, 80) }]);
   return { ok: true };
@@ -1848,6 +1858,267 @@ function decideRequest_(c) {
  */
 var STORE_GROUPS = ['main', 'secondary', 'meat'];
 
+/**
+ * Kitchen (build 22, from the plan): dishes with their ingredients, a menu by day and meal, menu templates, and staples.
+ * Putting a dish on the menu puts its ingredients on the shopping list at their main store. Each line on the list keeps the
+ * menu lines it is there for (Shopping "source id", joined by " | "); taking a dish off takes off what was there only for it.
+ */
+var COURSES = ['fish', 'soup', 'salad', 'main', 'side', 'dessert', 'breakfast', 'other'];
+var MEALS = ['breakfast', 'lunch', 'supper', 'school lunch', 'friday night', 'shabbos lunch', 'yom tov'];
+function listCell_(v) { return cellText_(v).split('|').map(function (x) { return x.trim(); }).filter(String); }
+function dishes_() {
+  var t = table_('Dishes', ['id', 'name en', 'name es', 'course', 'meal types', 'notes', 'active']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, name: cellText_(v[t.col['name en']]), nameEs: cellText_(v[t.col['name es']]), course: cellText_(v[t.col.course]).toLowerCase(),
+      meals: cellText_(v[t.col['meal types']]).toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(function (x) { return MEALS.indexOf(x) > -1; }),
+      notes: cellText_(v[t.col.notes]), active: cellText_(v[t.col.active]).toLowerCase() !== 'no' });
+  }
+  return { t: t, list: list };
+}
+function dishItems_() {
+  var t = table_('Dish ingredients', ['dish id', 'item id', 'quantity']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], dish = String(v[t.col['dish id']] || '').trim();
+    if (dish) list.push({ row: r + 1, dish: dish, item: String(v[t.col['item id']] || '').trim(), quantity: cellText_(v[t.col.quantity]) });
+  }
+  return { t: t, list: list };
+}
+function menus_() {
+  var t = table_('Menus', ['id', 'date', 'meal type', 'course', 'dish id', 'for whom', 'template id']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (id) list.push({ row: r + 1, id: id, date: cellDate_(v[t.col.date]), meal: cellText_(v[t.col['meal type']]).toLowerCase(), dish: String(v[t.col['dish id']] || '').trim() });
+  }
+  return { t: t, list: list };
+}
+function templates_() {
+  var t = table_('Templates', ['id', 'kind', 'name', 'notes', 'last used', 'made from']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (id) list.push({ row: r + 1, id: id, kind: cellText_(v[t.col.kind]), name: cellText_(v[t.col.name]), lastUsed: cellDate_(v[t.col['last used']]) });
+  }
+  return { t: t, list: list };
+}
+function menuLines_() {
+  var t = table_('Menu templates', ['template id', 'day', 'meal type', 'course', 'dish id', 'for whom']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col['template id']] || '').trim(), day = Number(v[t.col.day]);
+    if (id && day >= 0 && day <= 6) list.push({ row: r + 1, template: id, day: day, meal: cellText_(v[t.col['meal type']]).toLowerCase(), dish: String(v[t.col['dish id']] || '').trim() });
+  }
+  return { t: t, list: list };
+}
+
+/** The kitchen for admins: dishes, the menu of one week (with what each dish put on the list), menu templates, products and staples. */
+function kitchenView_(week, extra) {
+  var today = today_(), wk = weekStart_(isIso_(String(week || '')) ? String(week) : today), end = addDays_(wk, 6);
+  var it = items_(), ds = dishes_().list, di = dishItems_().list, sh = shopping_().list, known = {};
+  it.list.forEach(function (x) { known[x.id] = x; });
+  var lines = menuLines_().list;
+  var view = {
+    ok: true, today: today, week: wk,
+    dishes: ds.map(function (d) {
+      return { id: d.id, name: d.name, nameEs: d.nameEs, course: d.course, meals: d.meals, notes: d.notes, active: d.active,
+        ingredients: di.filter(function (g) { return g.dish === d.id && known[g.item]; }).map(function (g) { return { item: g.item, quantity: g.quantity }; }) };
+    }),
+    menu: menus_().list.filter(function (m) { return m.date >= wk && m.date <= end; }).map(function (m) {
+      return { id: m.id, date: m.date, meal: m.meal, dish: m.dish,
+        added: sh.filter(function (r) { return r.for.indexOf(m.id) > -1 && (r.status === 'to buy' || r.status === 'bought'); }).map(function (r) { return r.item; }) };
+    }),
+    templates: templates_().list.filter(function (x) { return x.kind === 'menu'; }).map(function (x) {
+      return { id: x.id, name: x.name, lastUsed: x.lastUsed, lines: lines.filter(function (l) { return l.template === x.id; }).length };
+    }),
+    items: it.list.filter(function (x) { return x.active; }).map(function (x) {
+      return { id: x.id, name: x.name, nameEs: x.nameEs, store: x.store, staple: x.staple, minimum: x.minimum, where: x.where };
+    }),
+    onList: sh.filter(function (r) { return r.status === 'to buy' || r.status === 'requested'; }).map(function (r) { return r.item; })
+  };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function kitchen_(c) { return kitchenView_(c.body.week); }
+
+/** A product by its id, or by a name typed for a new ingredient (made into a product with no store if there is none of that name). */
+function itemFor_(it, ref) {
+  var id = String(ref.item || ''), name = String(ref.name == null ? '' : ref.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  var x = it.list.filter(function (i) { return id && i.id === id; })[0];
+  if (x) return x;
+  if (!name) return null;
+  x = it.list.filter(function (i) { return i.name.toLowerCase() === name.toLowerCase() || (i.nameEs && i.nameEs.toLowerCase() === name.toLowerCase()); })[0];
+  if (x) {
+    if (!x.active) { setCell_(it.t, x.row, 'active', 'yes'); x.active = true; }
+    return x;
+  }
+  var nid = newId_('I', it.list);
+  appendRows_(it.t, [{ id: nid, 'name en': plain_(name, 80), 'usual store': '', category: '', 'every week': 'no', active: 'yes' }]);
+  x = { id: nid, name: name, nameEs: '', store: '', quantity: '', active: true, aisles: {} };
+  it.list.push(x);
+  return x;
+}
+
+/** A dish: names, course, the meals it suits, notes, and its ingredients (products, with how much). */
+function saveDish_(c) {
+  var b = c.body, d = dishes_(), di = dishItems_(), it = items_();
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!name) return fail_('bad_name');
+  var old = null;
+  if (b.id) {
+    old = d.list.filter(function (x) { return x.id === String(b.id); })[0];
+    if (!old) return fail_('no_such_dish');
+  }
+  if (d.list.some(function (x) { return x !== old && x.name.toLowerCase() === name.toLowerCase(); })) return fail_('dish_exists');
+  var course = String(b.course == null ? (old ? old.course : '') : b.course);
+  if (course && COURSES.indexOf(course) < 0) return fail_('bad_course');
+  var meals = b.meals == null ? (old ? old.meals : []) : b.meals;
+  if (!Array.isArray(meals) || meals.some(function (m) { return MEALS.indexOf(m) < 0; })) return fail_('bad_meal');
+  var ings = b.ingredients;
+  if (ings != null && (!Array.isArray(ings) || ings.length > 40)) return fail_('bad_ingredients');
+  var fields = { 'name en': plain_(name, 80), 'name es': plain_(String(b.nameEs == null ? (old ? old.nameEs : '') : b.nameEs).replace(/\s+/g, ' ').trim(), 80),
+    course: course, 'meal types': meals.filter(function (m, i) { return meals.indexOf(m) === i; }).join(', '),
+    notes: plain_(String(b.notes == null ? (old ? old.notes : '') : b.notes).replace(/\s+/g, ' ').trim(), 300), active: b.active === false ? 'no' : 'yes' };
+  var id;
+  if (old) {
+    id = old.id;
+    Object.keys(fields).forEach(function (k) { setCell_(d.t, old.row, k, fields[k]); });
+  } else {
+    id = newId_('D', d.list);
+    fields.id = id;
+    appendRows_(d.t, [fields]);
+  }
+  if (ings != null) {
+    di.list.forEach(function (g) { if (g.dish === id) setCell_(di.t, g.row, 'dish id', ''); });
+    var rows = [], seen = {};
+    ings.forEach(function (g) {
+      var x = g && itemFor_(it, g);
+      if (!x || seen[x.id]) return;
+      seen[x.id] = 1;
+      rows.push({ 'dish id': id, 'item id': x.id, quantity: keepText_(g.quantity, 30) });
+    });
+    appendRows_(di.t, rows);
+  }
+  return kitchenView_(b.week, { saved: id });
+}
+
+/** Puts a dish's ingredients on the list for one menu line: a product already on the list gains the line, the rest are added. */
+function feedMenu_(sh, it, ings, menuId, by) {
+  var adds = [], added = [], byId = {};
+  it.list.forEach(function (x) { byId[x.id] = x; });
+  ings.forEach(function (g) {
+    var x = byId[g.item];
+    if (!x || !x.active) return;
+    var on = onList_(sh, x.id);
+    if (on) {
+      if (on.for.indexOf(menuId) < 0) { on.for.push(menuId); if (on.row) setCell_(sh.t, on.row, 'source id', on.for.join(' | ')); }
+      return;
+    }
+    if (adds.some(function (a) { return a.item.id === x.id; })) return;
+    adds.push({ item: x, quantity: g.quantity || x.quantity, source: 'menu', sourceId: menuId });
+    added.push(x.id);
+  });
+  appendShop_(sh, adds, by);
+  return added;
+}
+/** The menu lines of a template or a menu that are not on a day already. */
+function addMenuLine_(c, mn, sh, it, di, date, meal, dish, templateId) {
+  if (mn.list.some(function (m) { return m.date === date && m.meal === meal && m.dish === dish.id; })) return null;
+  var id = newId_('U', mn.list);
+  appendRows_(mn.t, [{ id: id, date: date, 'meal type': meal, course: dish.course, 'dish id': dish.id, 'template id': templateId || '' }]);
+  mn.list.push({ id: id, date: date, meal: meal, dish: dish.id });
+  return feedMenu_(sh, it, di.filter(function (g) { return g.dish === dish.id; }), id, c.me.id);
+}
+function addToMenu_(c) {
+  var b = c.body, date = String(b.date || ''), meal = String(b.meal || '');
+  if (!isIso_(date) || Math.abs(dayNum_(date) - dayNum_(today_())) > 366) return fail_('bad_date');
+  if (MEALS.indexOf(meal) < 0) return fail_('bad_meal');
+  var dish = dishes_().list.filter(function (x) { return x.id === String(b.dish || '') && x.active; })[0];
+  if (!dish) return fail_('no_such_dish');
+  var mn = menus_(), sh = shopping_(), it = items_();
+  var added = addMenuLine_(c, mn, sh, it, dishItems_().list, date, meal, dish, '');
+  if (added === null) return kitchenView_(b.week || date, { already: true });
+  return kitchenView_(b.week || date, { added: added });
+}
+/** Takes a dish off the menu, and off the list what was there only for it and is not bought yet. */
+function removeFromMenu_(c) {
+  var b = c.body, mn = menus_(), m = mn.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!m) return fail_('no_such_row');
+  setCell_(mn.t, m.row, 'id', '');
+  var sh = shopping_();
+  sh.list.forEach(function (r) {
+    var at = r.for.indexOf(m.id);
+    if (at < 0) return;
+    r.for.splice(at, 1);
+    setCell_(sh.t, r.row, 'source id', r.for.join(' | '));
+    if (!r.for.length && r.source === 'menu' && r.status === 'to buy') setCell_(sh.t, r.row, 'status', 'removed');
+  });
+  return kitchenView_(b.week || m.date);
+}
+/** Saves the menu of a week as a template (new, or in place of a template's lines). */
+function saveTemplate_(c) {
+  var b = c.body, wk = weekStart_(isIso_(String(b.week || '')) ? String(b.week) : today_()), end = addDays_(wk, 6);
+  var lines = menus_().list.filter(function (m) { return m.date >= wk && m.date <= end; });
+  if (!lines.length) return fail_('empty_menu');
+  var tp = templates_(), ml = menuLines_(), old = null;
+  if (b.id) {
+    old = tp.list.filter(function (x) { return x.id === String(b.id) && x.kind === 'menu'; })[0];
+    if (!old) return fail_('no_such_template');
+  }
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!old && !name) return fail_('bad_name');
+  var id;
+  if (old) {
+    id = old.id;
+    if (name) setCell_(tp.t, old.row, 'name', plain_(name, 60));
+    setCell_(tp.t, old.row, 'made from', wk);
+    ml.list.forEach(function (l) { if (l.template === id) setCell_(ml.t, l.row, 'template id', ''); });
+  } else {
+    id = newId_('M', tp.list);
+    appendRows_(tp.t, [{ id: id, kind: 'menu', name: plain_(name, 60), 'made from': wk }]);
+  }
+  var dishes = {};
+  dishes_().list.forEach(function (d) { dishes[d.id] = d; });
+  appendRows_(ml.t, lines.map(function (m) {
+    return { 'template id': id, day: weekday_(m.date), 'meal type': m.meal, course: dishes[m.dish] ? dishes[m.dish].course : '', 'dish id': m.dish };
+  }));
+  return kitchenView_(wk, { savedTemplate: id });
+}
+/** Lays a template's dishes on a week, each on its day and meal, and puts their ingredients on the list. */
+function useTemplate_(c) {
+  var b = c.body, wk = weekStart_(isIso_(String(b.week || '')) ? String(b.week) : today_());
+  var tp = templates_(), x = tp.list.filter(function (t) { return t.id === String(b.id || '') && t.kind === 'menu'; })[0];
+  if (!x) return fail_('no_such_template');
+  var mn = menus_(), sh = shopping_(), it = items_(), di = dishItems_().list, active = {}, added = [];
+  dishes_().list.forEach(function (d) { if (d.active) active[d.id] = d; });
+  menuLines_().list.filter(function (l) { return l.template === x.id && active[l.dish]; }).forEach(function (l) {
+    var more = addMenuLine_(c, mn, sh, it, di, addDays_(wk, l.day), l.meal, active[l.dish], x.id);
+    if (more) added = added.concat(more);
+  });
+  setCell_(tp.t, x.row, 'last used', today_());
+  return kitchenView_(wk, { added: added });
+}
+function removeTemplate_(c) {
+  var b = c.body, tp = templates_(), x = tp.list.filter(function (t) { return t.id === String(b.id || '') && t.kind === 'menu'; })[0];
+  if (!x) return fail_('no_such_template');
+  setCell_(tp.t, x.row, 'id', '');
+  var ml = menuLines_();
+  ml.list.forEach(function (l) { if (l.template === x.id) setCell_(ml.t, l.row, 'template id', ''); });
+  return kitchenView_(b.week);
+}
+/** A staple is a product the house should never run out of: how many to keep and where it is kept. */
+function setStaple_(c) {
+  var b = c.body, it = items_(), x = it.list.filter(function (i) { return i.id === String(b.item || ''); })[0];
+  if (!x) return fail_('no_such_item');
+  setCell_(it.t, x.row, 'staple', b.staple === false ? 'no' : 'yes');
+  if (b.minimum != null) setCell_(it.t, x.row, 'minimum', keepText_(b.minimum, 20));
+  if (b.where != null) setCell_(it.t, x.row, 'kept where', plain_(String(b.where).replace(/\s+/g, ' ').trim(), 60));
+  return kitchenView_(b.week);
+}
+
 function stores_() {
   var t = table_('Stores', ['name', 'order', 'group', 'active', 'aisles']);
   var list = [];
@@ -1863,7 +2134,7 @@ function stores_() {
   return { t: t, list: list };
 }
 function items_() {
-  var t = table_('Items', ['id', 'name en', 'name es', 'usual store', 'backup store', 'category', 'usual quantity', 'every week', 'active', 'aisles']);
+  var t = table_('Items', ['id', 'name en', 'name es', 'usual store', 'backup store', 'category', 'usual quantity', 'every week', 'active', 'aisles', 'staple', 'minimum', 'kept where']);
   var list = [];
   for (var r = 1; r < t.values.length; r++) {
     var v = t.values[r], id = String(v[t.col.id] || '').trim();
@@ -1871,12 +2142,13 @@ function items_() {
     list.push({ row: r + 1, id: id, name: cellText_(v[t.col['name en']]), nameEs: cellText_(v[t.col['name es']]),
       store: cellText_(v[t.col['usual store']]), backup: cellText_(v[t.col['backup store']]), category: cellText_(v[t.col.category]),
       quantity: cellText_(v[t.col['usual quantity']]), everyWeek: cellText_(v[t.col['every week']]).toLowerCase() === 'yes',
-      active: cellText_(v[t.col.active]).toLowerCase() !== 'no', aisles: aisleMap_(v[t.col.aisles]) });
+      active: cellText_(v[t.col.active]).toLowerCase() !== 'no', aisles: aisleMap_(v[t.col.aisles]),
+      staple: cellText_(v[t.col.staple]).toLowerCase() === 'yes', minimum: cellText_(v[t.col.minimum]), where: cellText_(v[t.col['kept where']]) });
   }
   return { t: t, list: list };
 }
 function shopping_() {
-  var t = table_('Shopping', ['id', 'item', 'quantity', 'store', 'source', 'status', 'added by', 'bought on', 'week', 'not found at', 'pushed on', 'requested by', 'request text']);
+  var t = table_('Shopping', ['id', 'item', 'quantity', 'store', 'source', 'source id', 'status', 'added by', 'bought on', 'week', 'not found at', 'pushed on', 'requested by', 'request text']);
   var list = [];
   for (var r = 1; r < t.values.length; r++) {
     var v = t.values[r], id = String(v[t.col.id] || '').trim();
@@ -1884,6 +2156,7 @@ function shopping_() {
     list.push({ row: r + 1, id: id, item: cellText_(v[t.col.item]), quantity: cellText_(v[t.col.quantity]), store: cellText_(v[t.col.store]),
       status: cellText_(v[t.col.status]) || 'to buy', week: cellDate_(v[t.col.week]), boughtOn: cellDate_(v[t.col['bought on']]),
       pushed: cellDate_(v[t.col['pushed on']]), by: cellText_(v[t.col['requested by']]), text: cellText_(v[t.col['request text']]),
+      source: cellText_(v[t.col.source]), for: listCell_(v[t.col['source id']]),
       notFoundAt: cellText_(v[t.col['not found at']]).split('|').map(function (x) { return x.trim(); }).filter(String) });
   }
   return { t: t, list: list };
@@ -1935,8 +2208,9 @@ function appendShop_(sh, adds, by) {
     made.push({ id: id });
     var store = a.store || a.item.store;
     var row = { id: id, item: a.item.id, quantity: keepText_(a.quantity == null ? a.item.quantity : a.quantity, 30), store: store,
-      source: a.source || 'manual', status: 'to buy', 'added by': by || '', week: week };
-    sh.list.push({ id: id, item: a.item.id, quantity: cellText_(row.quantity), store: store, status: 'to buy', week: week, boughtOn: '', pushed: '', notFoundAt: [] });
+      source: a.source || 'manual', 'source id': a.sourceId || '', status: 'to buy', 'added by': by || '', week: week };
+    sh.list.push({ id: id, item: a.item.id, quantity: cellText_(row.quantity), store: store, status: 'to buy', week: week, boughtOn: '', pushed: '', notFoundAt: [],
+      source: row.source, for: a.sourceId ? [a.sourceId] : [] });
     return row;
   }));
 }
@@ -1967,10 +2241,17 @@ function mergeTwice_(sh) {
 function shopView_() {
   var st = stores_(), it = items_(), sh = shopping_(), known = {}, seen = {}, today = today_(), list = [];
   it.list.forEach(function (x) { known[x.id] = 1; });
+  var menuDish = {}, dishName = {};
+  if (sh.list.some(function (r) { return r.for.length; })) {
+    dishes_().list.forEach(function (d) { dishName[d.id] = { name: d.name, nameEs: d.nameEs }; });
+    menus_().list.forEach(function (m) { if (dishName[m.dish]) menuDish[m.id] = dishName[m.dish]; });
+  }
   var show = function (r) {
     if (seen[r.item] || !known[r.item]) return;
     seen[r.item] = 1;
-    list.push({ id: r.id, item: r.item, quantity: r.quantity, store: r.store, bought: r.status === 'bought', next: r.status === 'to buy' && r.pushed === today, notFoundAt: r.notFoundAt });
+    var dishesFor = [];
+    r.for.forEach(function (id) { var d = menuDish[id]; if (d && dishesFor.indexOf(d) < 0) dishesFor.push(d); });
+    list.push({ id: r.id, item: r.item, quantity: r.quantity, store: r.store, bought: r.status === 'bought', next: r.status === 'to buy' && r.pushed === today, notFoundAt: r.notFoundAt, dishes: dishesFor });
   };
   sh.list.forEach(function (r) { if (r.status === 'to buy') show(r); });
   sh.list.forEach(function (r) { if (r.status === 'bought' && r.boughtOn === today) show(r); });     // bought today: still shown, ticked

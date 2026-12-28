@@ -1,6 +1,6 @@
 """Drives the real screens in a browser against the stand-in house (node tests/serve.js must be running).
 Run: python3 tests/e2e.py [folder for pictures]"""
-import json, sys, urllib.request
+import json, re, sys, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://localhost:8790/"
@@ -65,7 +65,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -167,7 +167,7 @@ with sync_playwright() as p:
     ok("an admin's day shows cards by category; marking done is kept")
     a.get_by_role("button", name="This week").click()
     expect(a.get_by_text("Shabbos", exact=True)).to_be_visible(); shot(a, "15-week")
-    expect(a.get_by_role("heading", name="14 Monday")).to_contain_text("4 Teves"); expect(a.get_by_text("Monday, December 14 · 4 Teves")).to_be_visible()
+    expect(a.get_by_role("heading", name="Monday 14")).to_contain_text("4 Teves"); expect(a.get_by_text("Monday, December 14 · 4 Teves")).to_be_visible()
     ok("Hebrew dates show beside the English ones")
     a.get_by_role("button", name="Today", exact=True).click()
 
@@ -380,6 +380,43 @@ with sync_playwright() as p:
     assert a.evaluate("window.__mics") < 2, "the microphone was asked for at most once for two recordings"
     a.locator(".pills.tiny").get_by_role("button", name="All", exact=True).click()
     ok("the microphone is asked for once, not for every recording")
+
+    # --- kitchen (build 35): a dish with its ingredients goes on the menu and feeds the list; a template; a staple
+    a.get_by_role("navigation").get_by_role("button", name="Kitchen").click()
+    expect(a.get_by_role("heading", name="This week")).to_be_visible()
+    a.get_by_role("button", name="Dishes", exact=True).click(); a.get_by_role("button", name="Add a dish").click()
+    dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Name", exact=True).fill("Chicken soup"); dlg.get_by_role("button", name="Soup", exact=True).click(); dlg.get_by_role("button", name="Friday night", exact=True).click()
+    dlg.get_by_label("Add an ingredient").fill("Carrots"); dlg.get_by_role("button", name="New product: Carrots").click(); dlg.get_by_label("How much: Carrots").fill("3")
+    dlg.get_by_label("Add an ingredient").fill("Sug"); dlg.get_by_role("button", name="Sugar", exact=True).click(); shot(a, "36-dish")
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    expect(a.get_by_text("Friday night · 2 ingredients")).to_be_visible()
+    a.get_by_role("button", name="Menu", exact=True).click()
+    a.get_by_role("button", name=re.compile(r"^Add to Friday 18")).click()
+    dlg = a.get_by_role("dialog"); expect(dlg.get_by_role("button", name="Friday night", exact=True)).to_have_attribute("aria-pressed", "true")
+    dlg.get_by_role("button", name="Put on the menu: Chicken soup").click(); expect(dlg.get_by_text("Put on the list:")).to_contain_text("Carrots")
+    dlg.get_by_role("button", name="Done").click()
+    expect(a.get_by_text("On the list:").first).to_contain_text("Carrots"); shot(a, "37-menu")
+    a.get_by_role("navigation").get_by_role("button", name="Shopping").click(); a.get_by_role("button", name="List", exact=True).click()
+    expect(a.get_by_text("For Chicken soup").first).to_be_visible(); shot(a, "38-list-for-dish")
+    ok("a dish with its ingredients goes on the menu, and what it needs goes on the shopping list, marked for the dish")
+    a.get_by_role("navigation").get_by_role("button", name="Kitchen").click()
+    a.get_by_role("button", name="Save as a template").click(); a.get_by_role("dialog").get_by_label("Name").fill("Shabbos")
+    a.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    a.get_by_role("button", name="Take off the menu: Chicken soup").click(); expect(a.get_by_text("On the list:")).to_have_count(0)
+    a.get_by_role("navigation").get_by_role("button", name="Shopping").click(); expect(a.get_by_text("For Chicken soup")).to_have_count(0)
+    a.get_by_role("navigation").get_by_role("button", name="Kitchen").click()
+    a.get_by_role("button", name="Later week").click(); expect(a.get_by_role("heading", name="Next week")).to_be_visible()
+    a.get_by_role("button", name="Use a template").click(); a.get_by_role("dialog").get_by_role("button", name="Use Shabbos").click()
+    expect(a.locator(".sheet")).to_have_count(0); expect(a.get_by_role("button", name="Take off the menu: Chicken soup")).to_be_visible()
+    ok("a week's menu is saved as a template and laid on next week; a dish taken off takes its ingredients off the list")
+    a.get_by_role("button", name="Staples", exact=True).click(); a.get_by_role("button", name="Add a staple").click()
+    a.get_by_role("dialog").get_by_label("Search").fill("Mil"); a.get_by_role("dialog").get_by_role("button", name="Milk", exact=True).click()
+    a.get_by_role("dialog").get_by_label("Keep at least").fill("2 gallons"); a.get_by_role("dialog").get_by_label("Kept where").fill("Fridge")
+    a.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    expect(a.get_by_text("Keep 2 gallons")).to_be_visible(); expect(a.locator(".room", has_text="Fridge")).to_be_visible(); shot(a, "39-staples")
+    ok("a staple keeps how many to have and where it is kept")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
 
     # --- no link at all
     s = new_phone(); s.goto(BASE); expect(s.get_by_text("Private link needed")).to_be_visible(); shot(s, "12-closed")
