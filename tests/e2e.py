@@ -152,6 +152,10 @@ with sync_playwright() as p:
         expect(a.get_by_role("dialog")).to_have_count(0)
     assert sum(1 for r in state()["tasks"][1:] if r[1] in ("Dust the shelves", "test words")) == 2
     ok("a task said out loud waits under To confirm, and is added as said or after a change")
+    walk = a.get_by_role("button", name="Walk through"); walk.click(); expect(a.get_by_role("button", name="Stop recording").first).to_be_visible(); a.wait_for_timeout(1200)
+    a.locator("[data-say=walk]").click(); expect(a.get_by_text("1 tasks to confirm")).to_be_visible(); expect(a.get_by_role("heading", name="To confirm")).to_be_visible()
+    a.locator("section.attention").get_by_role("button", name="Remove").click(); expect(a.get_by_role("heading", name="To confirm")).to_have_count(0)
+    ok("a walk through the house by voice brings its tasks to confirm")
     expect(a.get_by_text("Rosa · Every day")).to_be_visible(); shot(a, "13-tasks")
     assert a.locator("section.card.blue").count() == 1, "the Bays Chabad card is blue"
     ok("an admin builds the task library; the Bays Chabad card leans blue")

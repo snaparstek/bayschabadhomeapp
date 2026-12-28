@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '26';
+var BUILD = '27';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -1304,6 +1304,7 @@ function sayTask_(c) {
   tasks_().list.forEach(function (t) { if (t.room) rooms[t.room] = 1; });
   people.rooms = Object.keys(rooms);
   people.house = house;
+  people.walk = body.walk === true;
   var found = heard.text ? understand_(heard.text, people) : [];
   if (heard.text && !found.length) found = [{ title: heard.text }];     // not understood: keep the words as one task to fix by hand
 
@@ -1394,14 +1395,15 @@ function understand_(text, people) {
     'when: for a yearly, "N times a year" or one-time task tied to a time of year, one of ' + JSON.stringify(JEWISH_DAYS) + ' (Jewish days; "elul" means the month of Elul), or a season ' + JSON.stringify(Object.keys(SEASONS)) + ', or a date "MM-DD"; else "". ' +
     'lead_days: how many days before that day it should be done ("two weeks before Pesach" is 14), else 0. urgent: true only if it was called urgent. ' +
     'steps: when one task is made of several actions done together on the same thing (set up the licht: polish, put in candles), each action as a step, title starting with a verb, with frequency "" when it is done every time, or "every N weeks", "monthly", "every N months", "quarterly" or "yearly" when it is done less often than the task; else []. ' +
-    'One entry per separate task.';
+    'One entry per separate task.' +
+    (people.walk ? ' This is a walk through the house: the speaker goes from room to room and says where they are ("now in the kitchen"); every task said after a room is named belongs to that room until the next one. Most things noticed on a walk are one-time fixes, cleaning, organizing or upgrades. List every task separately, even small ones.' : '');
   try {
     var res = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
       method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true,
       payload: JSON.stringify({
         model: props.getProperty('OPENAI_TASK_MODEL') || 'gpt-4o-mini',
         response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: rules }, { role: 'user', content: String(text).slice(0, 5000) }]
+        messages: [{ role: 'system', content: rules }, { role: 'user', content: String(text).slice(0, people.walk ? 20000 : 5000) }]
       })
     });
     if (res.getResponseCode() !== 200) return [];

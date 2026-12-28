@@ -589,6 +589,9 @@
         el("button", { id: "say-task", class: "btn say", type: "button", "aria-pressed": "false", click: function () {
           if (rec.state === "recording") stopRec(); else if (rec.state !== "sending") startRec("task");
         } }, icon(ICONS.mic, 20), el("span", { text: t("say_task") })),
+        el("button", { class: "btn say", type: "button", "data-say": "walk", "data-store": "", "aria-pressed": "false", click: function () {
+          if (rec.state === "recording") stopRec(); else if (rec.state !== "sending") startRec("walk");
+        } }, icon(["M12 4a2 2 0 1 0 0 .01", "M10 21l2-6 2 3v3", "M8 12l3-3 3 2 2 3", "M11 9l-1 5"], 20), el("span", { class: "say-label", "data-label": "walk_through", text: t("walk_through") })),
         el("button", { class: "btn main-action", type: "button", text: t("add_task"), click: function () {
           S.note = ""; S.form = S.kind === "task" ? { area: "Home", category: "Fixing", owner: S.me.id, frequency: "one-time", weight: 2, active: true }
             : { area: "Home", category: "Cleaning", owner: S.me.id, frequency: "weekly", days: [], weight: 2, active: true };
@@ -2912,6 +2915,7 @@
   // ---- the round feedback button (admins): keeps recording while the person moves around the app
   var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback", store: "", doneText: "" };   // purpose: feedback about the app, a task said out loud, or a store's aisles
   var AISLE_SECONDS = 600;    // walking a store takes longer than a note about the app
+  var WALK_SECONDS = 900;     // a walk through the whole house, room by room (build 40)
   // The microphone stays open between recordings while the app is in front, so the iPhone does not ask again every time
   // (owner, December 22, 2026). It is let go when the app is put away, or after 30 quiet minutes.
   var mic = { stream: null, idle: null };
@@ -2961,7 +2965,7 @@
     paintRec();
   }
   function startRec(purpose, storeName) {
-    rec.purpose = purpose === "task" || purpose === "aisles" ? purpose : "feedback";
+    rec.purpose = purpose === "task" || purpose === "aisles" || purpose === "walk" ? purpose : "feedback";
     rec.store = rec.purpose === "aisles" ? storeName || "" : "";
     rec.doneText = "";
     if (!navigator.mediaDevices || !window.MediaRecorder) return setRec("blocked");
@@ -2979,7 +2983,7 @@
       };
       rec.recorder.start();
       rec.startedAt = Date.now();
-      rec.tick = setInterval(function () { if (Date.now() - rec.startedAt >= (rec.purpose === "aisles" ? AISLE_SECONDS : MAX_SECONDS) * 1000) stopRec(); else paintRec(); }, 500);
+      rec.tick = setInterval(function () { if (Date.now() - rec.startedAt >= (rec.purpose === "aisles" ? AISLE_SECONDS : rec.purpose === "walk" ? WALK_SECONDS : MAX_SECONDS) * 1000) stopRec(); else paintRec(); }, 500);
       setRec("recording");
     }).catch(function () { dropMic(); setRec("blocked"); });
   }
@@ -2989,11 +2993,11 @@
     setRec("sending");
     var reader = new FileReader();
     reader.onloadend = function () {
-      var task = rec.purpose === "task", aisles = rec.purpose === "aisles";
-      api(task ? "sayTask" : (aisles ? "sayAisles" : "feedback"), { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1], store: rec.store })
+      var walk = rec.purpose === "walk", task = rec.purpose === "task" || walk, aisles = rec.purpose === "aisles";
+      api(task ? "sayTask" : (aisles ? "sayAisles" : "feedback"), { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1], store: rec.store, walk: walk })
         .then(function (j) {
           if (j.ok && aisles) { rec.blob = null; S.shop = j; rec.doneText = t("aisles_heard", { a: j.aislesHeard || 0, n: j.placed || 0 }); setRec("sent"); render(); }
-          else if (j.ok) { rec.blob = null; setRec("sent"); if (task) loadLibrary(); }
+          else if (j.ok) { rec.blob = null; rec.doneText = walk ? t("walk_heard", { n: j.added || 0 }) : ""; setRec("sent"); if (task) loadLibrary(); }
           else if (j.error === "not_heard") { rec.blob = null; setRec("unheard"); }
           else setRec("failed");
         })
