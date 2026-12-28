@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '23';
+var BUILD = '24';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -41,7 +41,12 @@ var TABS = {
   'Pay weeks': ['member id', 'week', 'total hours', 'total amount', 'paid', 'paid on', 'marked by'],
   'Hour offers': ['id', 'member id', 'date', 'start', 'end', 'offered by', 'status', 'suggested start', 'suggested end', 'answered at', 'admin decision', 'note'],
   'Time off': ['id', 'member id', 'from', 'to', 'type', 'paid', 'entered by', 'note'],
-  'Appointments': ['id', 'type', 'title', 'about', 'provider', 'date and time', 'place', 'owner', 'status', 'book-by date', 'lead days', 'calendar event ids'],
+  'Appointments': ['id', 'type', 'title', 'about', 'provider', 'date and time', 'place', 'owner', 'status', 'book-by date', 'lead days', 'calendar event ids', 'date', 'time'],
+  'Dates': ['id', 'person', 'type', 'follows', 'hebrew date', 'english date', 'remind days ahead', 'gift needed', 'notes'],
+  'School calendar': ['id', 'title', 'type', 'from', 'to', 'dismissal time', 'school', 'children', 'notes'],
+  'Renewals': ['id', 'item', 'type', 'about', 'due date', 'repeats', 'remind days ahead', 'owner', 'status', 'notes'],
+  'Contacts': ['id', 'name', 'role', 'phone', 'email', 'address', 'notes', 'in manual'],
+  'House manual': ['id', 'section', 'title en', 'title es', 'text en', 'text es', 'order', 'who can read'],
   'Returns': ['id', 'item', 'store', 'return-by date', 'drop-off place', 'label file link', 'status', 'task id', 'added by', 'returned on'],
   'Trips': ['id', 'name', 'start date', 'end date', 'who is going'],
   'Packing items': ['trip id', 'person', 'item', 'quantity', 'packed'],
@@ -175,7 +180,13 @@ var ROUTES = {
   makeDeviceLink:  { who: 'admin',  run: makeDeviceLink_ },
   stopDeviceLink:  { who: 'admin',  run: stopDeviceLink_ },
   setWelcome:      { who: 'admin',  run: setWelcome_ },
-  board:           { who: 'public', run: board_ }
+  board:           { who: 'public', run: board_ },
+  records:         { who: 'admin',  run: records_ },
+  saveRecord:      { who: 'admin',  run: saveRecord_ },
+  removeRecord:    { who: 'admin',  run: removeRecord_ },
+  recordDone:      { who: 'admin',  run: recordDone_ },
+  upcoming:        { who: 'admin',  run: upcoming_ },
+  manual:          { who: 'any',    run: manual_ }
 };
 
 function doPost(e) {
@@ -2853,7 +2864,259 @@ function board_(c) {
     view.tomorrowLunch = meal(tomorrow, ['lunch', 'school lunch', 'shabbos lunch', 'yom tov']);
     view.tomorrowOff = dayOff_(tomorrow);
     view.welcome = c.props.getProperty('TV_WELCOME') || '';
+    view.appointments = [];
+    try {
+      view.appointments = recordTable_('appointments').list.filter(function (x) { return x.status !== 'done' && x.date >= today && x.date <= addDays_(today, 6); })
+        .map(function (x) { return { title: x.title, about: x.about, date: x.date, time: x.time }; })
+        .sort(function (a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; });
+    } catch (e) {}
   }
   return view;
+}
+
+// ---------------------------------------------------------------- house and family lists (build 24, from the plan)
+/**
+ * Appointments, Amazon returns, important dates, the school calendar, renewals, contacts and the house manual are simple lists,
+ * one tab each, described here once: their columns, what each field holds, and which date each one is about. A return becomes
+ * a task due the working day before its return-by date. A renewal that repeats moves to its next date when it is done.
+ * Important dates come back every year, by their Hebrew or English date.
+ */
+var HEB_MONTHS = ['tishrei', 'cheshvan', 'kislev', 'teves', 'shevat', 'adar', 'adar i', 'adar ii', 'nissan', 'iyar', 'sivan', 'tammuz', 'av', 'elul'];
+var RECORDS = {
+  appointments: { tab: 'Appointments', title: 'title', fields: [
+    { key: 'title', type: 'text', need: true }, { key: 'type', type: 'select', options: ['doctor', 'dentist', 'eyes', 'other'] },
+    { key: 'about', type: 'text' }, { key: 'date', type: 'date' }, { key: 'time', type: 'time' },
+    { key: 'provider', type: 'text' }, { key: 'place', type: 'text' }, { key: 'owner', type: 'member' },
+    { key: 'status', type: 'select', options: ['to book', 'booked', 'done'] }, { key: 'bookBy', col: 'book-by date', type: 'date' }] },
+  returns: { tab: 'Returns', title: 'item', fields: [
+    { key: 'item', type: 'text', need: true }, { key: 'store', type: 'text' }, { key: 'returnBy', col: 'return-by date', type: 'date', need: true },
+    { key: 'how', col: 'drop-off place', type: 'select', options: ['ups store', 'home pickup', "kohl's"] },
+    { key: 'status', type: 'select', options: ['to return', 'returned'] }] },
+  dates: { tab: 'Dates', title: 'person', fields: [
+    { key: 'person', type: 'text', need: true }, { key: 'type', type: 'select', options: ['birthday', 'anniversary', 'yahrzeit', 'other'] },
+    { key: 'follows', type: 'select', options: ['hebrew', 'english'] }, { key: 'hebrew', col: 'hebrew date', type: 'hebdate' }, { key: 'english', col: 'english date', type: 'date' },
+    { key: 'remind', col: 'remind days ahead', type: 'number' }, { key: 'gift', col: 'gift needed', type: 'yesno' }, { key: 'notes', type: 'long' }] },
+  school: { tab: 'School calendar', title: 'what', fields: [
+    { key: 'what', col: 'title', type: 'text', need: true }, { key: 'type', type: 'select', options: ['day off', 'early dismissal', 'form due', 'registration deadline', 'event'] },
+    { key: 'from', type: 'date', need: true }, { key: 'to', type: 'date' }, { key: 'dismissal', col: 'dismissal time', type: 'time' },
+    { key: 'school', type: 'text' }, { key: 'children', type: 'children' }, { key: 'notes', type: 'long' }] },
+  renewals: { tab: 'Renewals', title: 'item', fields: [
+    { key: 'item', type: 'text', need: true }, { key: 'type', type: 'select', options: ['passport', 'car', 'insurance', 'warranty', 'subscription', 'bill', 'other'] },
+    { key: 'about', type: 'text' }, { key: 'due', col: 'due date', type: 'date', need: true },
+    { key: 'repeats', type: 'select', options: ['none', 'monthly', 'yearly', 'every 2 years', 'every 5 years', 'every 10 years'] },
+    { key: 'remind', col: 'remind days ahead', type: 'number' }, { key: 'owner', type: 'member' }, { key: 'status', type: 'select', options: ['upcoming', 'done'] }, { key: 'notes', type: 'long' }] },
+  contacts: { tab: 'Contacts', title: 'name', fields: [
+    { key: 'name', type: 'text', need: true }, { key: 'role', type: 'select', options: ['plumber', 'electrician', 'handyman', 'pediatrician', 'doctor', 'dentist', 'babysitter', 'school', 'other'] },
+    { key: 'phone', type: 'text' }, { key: 'email', type: 'text' }, { key: 'address', type: 'text' }, { key: 'notes', type: 'long' }, { key: 'manual', col: 'in manual', type: 'yesno' }] },
+  manual: { tab: 'House manual', title: 'title', fields: [
+    { key: 'section', type: 'text' }, { key: 'title', col: 'title en', type: 'text', need: true }, { key: 'titleEs', col: 'title es', type: 'text' },
+    { key: 'text', col: 'text en', type: 'long' }, { key: 'textEs', col: 'text es', type: 'long' }, { key: 'everyone', col: 'who can read', type: 'yesno' }] }
+};
+function recordCol_(f) { return f.col || f.key; }
+function recordTable_(kind) {
+  var spec = RECORDS[kind];
+  var t = table_(spec.tab, ['id'].concat(spec.fields.map(recordCol_)).concat(kind === 'returns' ? ['task id', 'added by', 'returned on'] : []));
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    var x = { row: r + 1, id: id };
+    spec.fields.forEach(function (f) {
+      var cell = v[t.col[recordCol_(f)]];
+      x[f.key] = f.type === 'date' ? cellDate_(cell) : f.type === 'yesno' ? cellText_(cell).toLowerCase() === 'yes'
+        : f.type === 'number' ? (cellText_(cell) === '' ? '' : Number(cell)) : f.type === 'children' ? listCell_(cell) : cellText_(cell);
+    });
+    if (kind === 'returns') x.task = String(v[t.col['task id']] || '').trim();
+    list.push(x);
+  }
+  return { t: t, list: list, spec: spec };
+}
+/** The Gregorian date of a Hebrew month and day in Hebrew year hy (a missing 30th falls on the 29th; Adar in a leap year is Adar II). */
+function hebToIso_(hy, month, day) {
+  var rh = roshHashana_(hy), len = roshHashana_(hy + 1) - rh, leap = (7 * hy + 1) % 19 < 7;
+  var lens = { tishrei: 30, cheshvan: len % 10 === 5 ? 30 : 29, kislev: len % 10 === 3 ? 29 : 30, teves: 29, shevat: 30 };
+  var order = ['tishrei', 'cheshvan', 'kislev', 'teves', 'shevat'].concat(leap ? ['adar i', 'adar ii'] : ['adar']).concat(['nissan', 'iyar', 'sivan', 'tammuz', 'av', 'elul']);
+  var more = { 'adar i': 30, 'adar ii': 29, adar: 29, nissan: 30, iyar: 29, sivan: 30, tammuz: 29, av: 30, elul: 29 };
+  Object.keys(more).forEach(function (k) { lens[k] = more[k]; });
+  if (month === 'adar' && leap) month = 'adar ii';
+  if ((month === 'adar i' || month === 'adar ii') && !leap) month = 'adar';
+  var n = rh;
+  for (var i = 0; i < order.length && order[i] !== month; i++) n += lens[order[i]];
+  return iso_(n + Math.min(day, lens[month]) - 1);
+}
+function parseHeb_(text) {
+  var m = /^(\d{1,2}) (.+)$/.exec(String(text || '').trim().toLowerCase());
+  return m && Number(m[1]) >= 1 && Number(m[1]) <= 30 && HEB_MONTHS.indexOf(m[2]) > -1 ? { day: Number(m[1]), month: m[2] } : null;
+}
+/** When an important date next comes, today or later. */
+function nextDate_(x, today) {
+  var t = dayNum_(today);
+  if (x.follows !== 'english' && parseHeb_(x.hebrew)) {
+    var h = parseHeb_(x.hebrew), gy = +today.slice(0, 4), hy = t >= roshHashana_(gy + 3761) ? gy + 3761 : gy + 3760;
+    for (var k = 0; k < 3; k++) { var d = hebToIso_(hy + k, h.month, h.day); if (d >= today) return d; }
+    return '';
+  }
+  if (!isIso_(x.english)) return '';
+  var md = x.english.slice(5), y = +today.slice(0, 4);
+  for (var j = 0; j < 2; j++) {
+    var cand = (y + j) + '-' + (md === '02-29' && !isIso_((y + j) + '-02-29') ? '02-28' : md);
+    if (cand >= today) return cand;
+  }
+  return '';
+}
+/** The date a record is about, and whether it belongs in "Coming up" now. */
+function recordWhen_(kind, x, today) {
+  var when = kind === 'appointments' ? x.date : kind === 'returns' ? x.returnBy : kind === 'dates' ? nextDate_(x, today) : kind === 'school' ? x.from : kind === 'renewals' ? x.due : '';
+  var soon = false, within = function (d, n) { return d && d >= today && d <= addDays_(today, n); };
+  if (kind === 'appointments') soon = x.status !== 'done' && (within(x.date, 7) || (x.status === 'to book' && x.bookBy && x.bookBy <= addDays_(today, 7)));
+  if (kind === 'returns') soon = x.status !== 'returned' && when && when <= addDays_(today, 7);
+  if (kind === 'dates') soon = within(when, x.remind === '' ? 7 : x.remind);
+  if (kind === 'school') soon = within(x.from, 7) || (x.to && x.from <= today && x.to >= today);
+  if (kind === 'renewals') soon = x.status !== 'done' && when && when <= addDays_(today, x.remind === '' ? 30 : x.remind);
+  return { when: when, soon: soon };
+}
+function recordOut_(kind, x, today) {
+  var out = {}, w = recordWhen_(kind, x, today);
+  Object.keys(x).forEach(function (k) { if (k !== 'row' && k !== 'task') out[k] = x[k]; });
+  out.when = w.when; out.soon = w.soon;
+  return out;
+}
+function recordsView_(kind, extra) {
+  var today = today_(), rt = recordTable_(kind);
+  var list = rt.list.map(function (x) { return recordOut_(kind, x, today); });
+  list.sort(function (a, b) { return (a.when || '9999') < (b.when || '9999') ? -1 : (a.when || '9999') > (b.when || '9999') ? 1 : String(a[rt.spec.title]).localeCompare(String(b[rt.spec.title])); });
+  var view = { ok: true, kind: kind, today: today, list: list,
+    fields: rt.spec.fields.map(function (f) { return { key: f.key, type: f.type, options: f.options || null, need: !!f.need }; }),
+    members: members_().list.filter(function (m) { return m.active; }).map(function (m) { return { id: m.id, name: m.name }; }),
+    children: children_().list.map(function (k) { return { id: k.id, name: k.name }; }) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function records_(c) {
+  var kind = String(c.body.kind || '');
+  if (!RECORDS[kind]) return fail_('bad_kind');
+  return recordsView_(kind);
+}
+/** Checks one record against its list's fields; returns the cells to write, or an error. */
+function recordCells_(kind, b, old) {
+  var spec = RECORDS[kind], cells = {}, values = b.values || {}, members = members_().list.map(function (m) { return m.id; });
+  var kids = children_().list.map(function (k) { return k.id; });
+  for (var i = 0; i < spec.fields.length; i++) {
+    var f = spec.fields[i], v = values[f.key] == null ? (old ? old[f.key] : '') : values[f.key], col = recordCol_(f);
+    if (f.type === 'yesno') { cells[col] = v === true ? 'yes' : 'no'; continue; }
+    if (f.type === 'children') {
+      var list = Array.isArray(v) ? v.map(String) : [];
+      if (list.some(function (x) { return x !== 'all' && kids.indexOf(x) < 0; })) return { error: 'bad_children' };
+      cells[col] = list.join(' | ');
+      continue;
+    }
+    v = String(v == null ? '' : v).replace(f.type === 'long' ? /[ \t]+/g : /\s+/g, ' ').trim();
+    if (!v) { if (f.need) return { error: 'missing_' + f.key }; cells[col] = ''; continue; }
+    if (f.type === 'date' && !isIso_(v)) return { error: 'bad_date' };
+    if (f.type === 'time' && !isTime_(v)) return { error: 'bad_time' };
+    if (f.type === 'select' && f.options.indexOf(v) < 0) return { error: 'bad_choice' };
+    if (f.type === 'member' && members.indexOf(v) < 0) return { error: 'no_such_person' };
+    if (f.type === 'number' && !(Number(v) >= 0 && Number(v) <= 365)) return { error: 'bad_number' };
+    if (f.type === 'hebdate' && !parseHeb_(v)) return { error: 'bad_hebrew_date' };
+    cells[col] = f.type === 'time' ? "'" + v : f.type === 'number' ? Number(v) : f.type === 'date' ? v : plain_(v, f.type === 'long' ? 2000 : 120);
+  }
+  if (kind === 'dates' && !(cells['hebrew date'] || cells['english date'])) return { error: 'missing_date' };
+  if (kind === 'school' && cells.to && cells.to < cells.from) return { error: 'bad_date' };
+  return { cells: cells };
+}
+function saveRecord_(c) {
+  var b = c.body, kind = String(b.kind || '');
+  if (!RECORDS[kind]) return fail_('bad_kind');
+  var rt = recordTable_(kind), old = null;
+  if (b.id) { old = rt.list.filter(function (x) { return x.id === String(b.id); })[0]; if (!old) return fail_('no_such_row'); }
+  var made = recordCells_(kind, b, old);
+  if (made.error) return fail_(made.error);
+  var cells = made.cells, id;
+  if (old) {
+    id = old.id;
+    Object.keys(cells).forEach(function (k) { setCell_(rt.t, old.row, k, cells[k]); });
+  } else {
+    id = newId_('R', rt.list);
+    cells.id = id;
+    if (kind === 'returns') cells['added by'] = c.me.id;
+    appendRows_(rt.t, [cells]);
+  }
+  if (kind === 'returns') returnTask_(c, id);
+  return recordsView_(kind, { saved: id });
+}
+/** A return's task: "Return the …", due the working day before its return-by date, for whoever added it; off once it is returned. */
+function returnTask_(c, id) {
+  var rt = recordTable_('returns'), x = rt.list.filter(function (r) { return r.id === id; })[0];
+  if (!x) return;
+  var tk = tasks_(), task = tk.list.filter(function (t) { return t.id === x.task; })[0];
+  var due = x.returnBy && x.returnBy > today_() ? workingOnOrBefore_(addDays_(x.returnBy, -1)) : x.returnBy;
+  var live = x.status !== 'returned';
+  if (task) {
+    setCell_(tk.t, task.row, 'deadline', due);
+    setCell_(tk.t, task.row, 'title en', plain_('Return: ' + x.item, 120));
+    setCell_(tk.t, task.row, 'active', live ? 'yes' : 'no');
+    return;
+  }
+  if (!live) return;
+  var tid = newId_('T', tk.list);
+  appendRows_(tk.t, [{ id: tid, 'title en': plain_('Return: ' + x.item, 120), 'title es': plain_('Devolver: ' + x.item, 120), area: 'Family', category: 'Shopping',
+    frequency: 'one-time', weight: 2, 'default owner': c.me.id, deadline: due, active: 'yes', 'created by': c.me.id, 'created on': today_() }]);
+  setCell_(rt.t, x.row, 'task id', tid);
+}
+function removeRecord_(c) {
+  var b = c.body, kind = String(b.kind || '');
+  if (!RECORDS[kind]) return fail_('bad_kind');
+  var rt = recordTable_(kind), x = rt.list.filter(function (r) { return r.id === String(b.id || ''); })[0];
+  if (!x) return fail_('no_such_row');
+  setCell_(rt.t, x.row, 'id', '');
+  if (kind === 'returns' && x.task) {
+    var tk = tasks_(), task = tk.list.filter(function (t) { return t.id === x.task; })[0];
+    if (task) setCell_(tk.t, task.row, 'active', 'no');
+  }
+  return recordsView_(kind);
+}
+/** Done: a return is returned (its task goes away), an appointment is done, a renewal moves to its next date or is done. */
+function recordDone_(c) {
+  var b = c.body, kind = String(b.kind || ''), rt = RECORDS[kind] ? recordTable_(kind) : null;
+  if (!rt || ['returns', 'appointments', 'renewals'].indexOf(kind) < 0) return fail_('bad_kind');
+  var x = rt.list.filter(function (r) { return r.id === String(b.id || ''); })[0];
+  if (!x) return fail_('no_such_row');
+  if (kind === 'returns') { setCell_(rt.t, x.row, 'status', 'returned'); setCell_(rt.t, x.row, 'returned on', today_()); returnTask_(c, x.id); }
+  if (kind === 'appointments') setCell_(rt.t, x.row, 'status', 'done');
+  if (kind === 'renewals') {
+    var step = { monthly: [0, 1], yearly: [1, 0], 'every 2 years': [2, 0], 'every 5 years': [5, 0], 'every 10 years': [10, 0] }[x.repeats];
+    if (step && isIso_(x.due)) {
+      var y = +x.due.slice(0, 4) + step[0], m = +x.due.slice(5, 7) + step[1];
+      if (m > 12) { m -= 12; y += 1; }
+      var d = +x.due.slice(8, 10), next;
+      do { next = y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); d--; } while (!isIso_(next));
+      setCell_(rt.t, x.row, 'due date', next);
+      setCell_(rt.t, x.row, 'status', 'upcoming');
+    } else setCell_(rt.t, x.row, 'status', 'done');
+  }
+  return recordsView_(kind);
+}
+/** For an admin's day: what is coming up across the lists, soonest first. */
+function upcoming_(c) {
+  var today = today_(), out = [];
+  ['appointments', 'returns', 'dates', 'school', 'renewals'].forEach(function (kind) {
+    try {
+      recordTable_(kind).list.forEach(function (x) {
+        var r = recordOut_(kind, x, today);
+        if (r.soon) out.push({ kind: kind, id: r.id, title: r[RECORDS[kind].title], type: r.type || '', when: r.when, time: r.time || '', status: r.status || '' });
+      });
+    } catch (e) {}
+  });
+  out.sort(function (a, b) { return (a.when || '') < (b.when || '') ? -1 : 1; });
+  return { ok: true, today: today, list: out };
+}
+/** The house manual: Maria reads the pages marked for everyone, in her language; admins read and edit them all. */
+function manual_(c) {
+  var admin = c.me.role === 'admin';
+  var pages = recordTable_('manual').list.filter(function (x) { return admin || x.everyone; }).map(function (x) {
+    return { id: x.id, section: x.section, title: x.title, titleEs: x.titleEs, text: x.text, textEs: x.textEs };
+  });
+  var contacts = admin ? [] : recordTable_('contacts').list.filter(function (x) { return x.manual; }).map(function (x) { return { name: x.name, role: x.role, phone: x.phone }; });
+  return { ok: true, pages: pages, contacts: contacts };
 }
 

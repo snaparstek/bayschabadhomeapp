@@ -302,3 +302,9 @@ body.kids-mode::before { content: ""; position: fixed; inset: 5px; border: 3px s
 .tv-dish { padding: 6px 0; font-family: var(--serif); font-size: clamp(18px, 1.6vw, 30px); }
 @media (max-width: 800px) { .tv-body { grid-template-columns: 1fr; } .tv-head { flex-direction: column; align-items: flex-start; } .tv-welcome { max-width: none; text-align: left; } }
 .kid-row .grow, .kid-top .grow { flex: 1; min-width: 0; }
+
+/* house and family lists (build 37) */
+textarea { width: 100%; border-radius: 14px; border: 1px solid var(--mid); background: #FFFFFF; padding: 10px 14px; font: inherit; font-size: 16px; color: inherit; resize: vertical; }
+.manual-page { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.manual-text { white-space: pre-wrap; margin-top: 4px; color: var(--muted); }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }

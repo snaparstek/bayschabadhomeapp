@@ -114,8 +114,9 @@
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
       "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
       "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template",
-      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists"];
+      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind"];
     if (j.error === "day_off") return t("day_off_err");
+    if (/^missing_/.test(j.error || "")) return t("missing");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
   }
 
@@ -325,7 +326,7 @@
   }
   function loadDay() {
     if (S.me && S.me.role === "member") loadWork();
-    if (S.me && S.me.role === "admin") { S.kidsDate = ""; loadKids(""); }
+    if (S.me && S.me.role === "admin") { S.kidsDate = ""; loadKids(""); loadUpcoming(); }
     return api("day").then(function (j) { if (j.ok) { S.day = j; render(); } }).catch(function () {});
   }
   function isBlue(area) { return area === "Bays Chabad"; }
@@ -475,6 +476,7 @@
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
         S.me.role === "member" ? offersCard() : null,
         S.span === "today" ? starsCard() : null,
+        S.span === "today" ? upcomingCard() : null,
         S.day ? notDoneCard() : null,
         S.day ? (S.span === "today" ? todayCards() : weekCards()) : null,
         S.day ? othersCard() : null,
@@ -624,6 +626,153 @@
     ];
   }
 
+  // ---- house and family lists (admins; build 37, from the plan): appointments, returns, dates, school, renewals, contacts, the manual
+  var FAM_KINDS = ["appointments", "returns", "dates", "school", "renewals", "contacts", "manual"];
+  var HEB_MONTHS = ["tishrei", "cheshvan", "kislev", "teves", "shevat", "adar", "adar i", "adar ii", "nissan", "iyar", "sivan", "tammuz", "av", "elul"];
+  function slug(x) { return String(x).replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); }
+  function optName(o) { return t("o_" + slug(o)); }
+  function fieldName(kind, key) { return t("f_" + key); }
+  function loadFamily() {
+    var kind = S.famKind || "appointments";
+    return api("records", { kind: kind }).then(function (j) { if (j.ok && j.kind === (S.famKind || "appointments")) { S.family = j; render(); } }).catch(function () {});
+  }
+  function famDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, Object.assign({ kind: S.famKind || "appointments" }, data)).then(function (j) {
+      S.busy = false;
+      if (j.ok && j.list && j.fields) S.family = j;
+      if (after) after(j); else if (!j.ok) S.note = errorText(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  function recWhen(r) {
+    if (!r.when) return "";
+    var today = (S.family && S.family.today) || (S.upcoming && S.upcoming.today);
+    var d = r.when === today ? t("today") : r.when === addIso(today, 1) ? t("tomorrow") : niceDate(r.when, { weekday: "short", month: "short", day: "numeric" });
+    return [d, r.time ? timeText(r.time) : ""].filter(String).join(" ");
+  }
+  function recordSub(kind, r) {
+    var bits = [];
+    if (kind === "contacts") bits = [r.role ? optName(r.role) : "", r.phone];
+    else if (kind === "manual") bits = [r.section, r.everyone ? t("f_everyone") : ""];
+    else {
+      bits = [recWhen(r), r.type ? optName(r.type) : "", r.about || r.store || r.school || ""];
+      var hm = kind === "dates" && r.follows !== "english" ? /^(\d{1,2}) (.+)$/.exec(String(r.hebrew || "").toLowerCase()) : null;
+      if (hm) bits.push(hm[1] + " " + t("m_" + slug(hm[2])));
+      if (kind === "school" && r.to && r.to !== r.from) bits[0] = rangeText(r.from, r.to);
+      if (kind === "appointments" && r.status === "to book") bits.push(t("o_to_book") + (r.bookBy ? " · " + t("by_date", { d: niceDate(r.bookBy, { month: "short", day: "numeric" }) }) : ""));
+    }
+    return bits.filter(Boolean).join(" · ");
+  }
+  function familyScreen() {
+    var v = S.family, kind = S.famKind || "appointments";
+    var bar = el("div", { class: "pills tiny scroll" });
+    FAM_KINDS.forEach(function (k) { bar.appendChild(el("button", { type: "button", "aria-pressed": String(k === kind), text: t("k_" + k), click: function () { S.famKind = k; S.family = null; S.note = ""; render(); loadFamily(); } })); });
+    var done = { returns: "o_returned", appointments: "o_done", renewals: "renewed" }[kind];
+    return [
+      header(t("area_Family"), t("family_lists")),
+      el("main", { class: "main with-nav" },
+        el("div", { class: "span" }, bar),
+        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: t("add_" + kind), click: function () { openRecord(null); } })),
+        S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
+        v && v.kind === kind && v.list.length ? el("section", { class: "card span" }, v.list.map(function (r) {
+          var open = !(r.status === "done" || r.status === "returned");
+          return el("div", { class: "row" + (open ? "" : " quiet") },
+            el("button", { class: "grow plain-text", type: "button", click: function () { openRecord(r); } },
+              el("div", { class: "title", text: r[{ appointments: "title", returns: "item", dates: "person", school: "what", renewals: "item", contacts: "name", manual: "title" }[kind]] }),
+              el("div", { class: "small quiet", text: recordSub(kind, r) })),
+            r.soon ? el("span", { class: "tag", text: t("soon") }) : null,
+            done && open ? el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t(done), click: function () { famDo("recordDone", { id: r.id }); } }) : null);
+        })) : null)
+    ];
+  }
+  function openRecord(r) {
+    var v = S.family, vals = {};
+    v.fields.forEach(function (f) {
+      var x = r ? r[f.key] : undefined;
+      vals[f.key] = x != null ? (Array.isArray(x) ? x.slice() : x) : (f.type === "yesno" ? false : f.type === "children" ? [] : f.type === "select" ? f.options[0] : "");
+    });
+    if (!r && S.famKind === "dates") vals.follows = "hebrew";
+    S.note = ""; S.form = { id: r ? r.id : "", vals: vals }; S.sheet = { kind: "record" }; render();
+  }
+  function recordForm() {
+    var v = S.family, f0 = S.form, vals = f0.vals, kind = v.kind, out = [el("h2", { text: f0.id ? t("change") : t("add_" + kind) })];
+    v.fields.forEach(function (f) {
+      if (kind === "dates" && ((f.key === "hebrew" && vals.follows === "english") || (f.key === "english" && vals.follows !== "english"))) return;
+      var id = "rec-" + f.key, label = fieldName(kind, f.key);
+      if (f.type === "select") { out.push(el("div", { class: "room", text: label }), pills(f.options.map(function (o) { return [o, optName(o)]; }), vals[f.key], function (o) { vals[f.key] = o; render(); })); return; }
+      if (f.type === "yesno") { out.push(el("div", { class: "room", text: label }), pills([[true, t("yes")], [false, t("no")]], vals[f.key], function (o) { vals[f.key] = o; render(); })); return; }
+      if (f.type === "member") { out.push(el("div", { class: "room", text: label }), pills([["", t("nobody")]].concat(v.members.map(function (m) { return [m.id, m.name]; })), vals[f.key] || "", function (o) { vals[f.key] = o; render(); })); return; }
+      if (f.type === "children") {
+        var box = el("div", { class: "pills" });
+        v.children.forEach(function (k) {
+          box.appendChild(el("button", { type: "button", "aria-pressed": String(vals[f.key].indexOf(k.id) > -1), text: k.name, click: function () {
+            var at = vals[f.key].indexOf(k.id); if (at > -1) vals[f.key].splice(at, 1); else vals[f.key].push(k.id); render();
+          } }));
+        });
+        out.push(el("div", { class: "room", text: label }), box); return;
+      }
+      if (f.type === "hebdate") {
+        var m = /^(\d{1,2}) (.+)$/.exec(String(vals[f.key] || "").toLowerCase()) || [null, "", "tishrei"];
+        var setHeb = function (day, month) { vals[f.key] = day ? day + " " + month : ""; };
+        out.push(el("label", { for: id, text: label }),
+          el("input", { id: id, type: "number", inputmode: "numeric", min: "1", max: "30", "aria-label": t("day_of_month"), value: m[1], input: function (e) {
+            var now = /^\d{1,2} (.+)$/.exec(String(vals[f.key] || "")); setHeb(e.target.value, now ? now[1] : m[2]);
+          } }),
+          pills(HEB_MONTHS.map(function (x) { return [x, t("m_" + slug(x))]; }), m[2], function (x) {
+            var now = /^(\d{1,2}) /.exec(String(vals[f.key] || "")); setHeb(now ? now[1] : "1", x); render();
+          }));
+        return;
+      }
+      var common = { id: id, value: vals[f.key] == null ? "" : String(vals[f.key]), input: function (e) { vals[f.key] = e.target.value; } };
+      if (f.type === "long") out.push(el("label", { for: id, text: label }), el("textarea", Object.assign({ rows: "4", maxlength: "2000" }, common)));
+      else out.push(el("label", { for: id, text: label }), el("input", Object.assign({ type: f.type === "date" ? "date" : f.type === "time" ? "time" : f.type === "number" ? "number" : f.key === "phone" ? "tel" : f.key === "email" ? "email" : "text",
+        maxlength: "120", autocomplete: "off" }, common)));
+    });
+    out.push(el("div", { class: "note", role: "status", text: S.note }),
+      el("div", { class: "btn-row" },
+        f0.id ? el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { famDo("removeRecord", { id: f0.id }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); }); } })
+          : el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+        el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+          famDo("saveRecord", { id: f0.id, values: vals }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+        } })));
+    return out;
+  }
+  // On an admin's day: what is coming up across the lists.
+  function loadUpcoming() { return api("upcoming", {}).then(function (j) { if (j.ok) { S.upcoming = j; render(); } }).catch(function () {}); }
+  function upcomingCard() {
+    var v = S.upcoming;
+    if (!S.me || S.me.role !== "admin" || !v || !v.list.length) return null;
+    return el("section", { class: "card span" }, el("div", { class: "card-top" }, el("h2", { text: t("coming_up") }), el("span", { class: "chip", text: String(v.list.length) })),
+      v.list.map(function (r) {
+        return el("button", { class: "row plain", type: "button", click: function () { S.famKind = r.kind; S.family = null; goTab("family"); } },
+          el("div", { class: "grow" }, el("div", { class: "title", text: r.title }), el("div", { class: "small quiet", text: [t("k_" + r.kind), r.type ? optName(r.type) : "", r.status === "to book" ? t("o_to_book") : ""].filter(Boolean).join(" · ") })),
+          el("span", { class: "small strong", text: recWhen(r) }));
+      }));
+  }
+  // For Maria (and an admin): the house manual, in her language.
+  function openManual() {
+    S.note = ""; S.sheet = { kind: "manual" }; render();
+    api("manual", {}).then(function (j) { if (j.ok) { S.manual = j; render(); } }).catch(function () {});
+  }
+  function manualBody() {
+    var v = S.manual;
+    if (!v) return [el("h2", { text: t("k_manual") })];
+    var es = S.lang === "es", sections = [];
+    v.pages.forEach(function (p) { if (sections.indexOf(p.section) < 0) sections.push(p.section); });
+    return [el("h2", { text: t("k_manual") }),
+      sections.map(function (sec) {
+        return [sec ? el("div", { class: "room", text: sec }) : null, v.pages.filter(function (p) { return p.section === sec; }).map(function (p) {
+          return el("div", { class: "manual-page" }, el("div", { class: "title", text: es && p.titleEs ? p.titleEs : p.title }), el("div", { class: "manual-text", text: es && p.textEs ? p.textEs : p.text }));
+        })];
+      }),
+      v.contacts.length ? [el("div", { class: "room", text: t("k_contacts") }), v.contacts.map(function (x) {
+        return el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { class: "title", text: x.name }), el("div", { class: "small quiet", text: x.role ? optName(x.role) : "" })),
+          x.phone ? el("a", { class: "btn small-btn", href: "tel:" + x.phone.replace(/[^0-9+]/g, ""), text: x.phone }) : null);
+      })] : null,
+      el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })];
+  }
+
   // ---- children (build 36, from the plan): stars, the program, prizes, and the kids' board and TV links; all in the kids' design
   var PARTS = ["chinuch", "manners", "hygiene", "chores"];
   var KID_TIMES = ["morning", "after school", "bedtime", "any"];
@@ -704,7 +853,7 @@
       return el("button", { class: "more-tile " + cls, type: "button", click: function () { goTab(id); } }, icon(d, 26), el("span", { text: label }));
     }
     return [header(t("app"), t("more")), el("main", { class: "main with-nav" },
-      el("div", { class: "more-grid span" }, tile("children", t("children"), "kids-tile", ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]), tile("people", t("people"), "", ICONS.people)))];
+      el("div", { class: "more-grid span" }, tile("children", t("children"), "kids-tile", ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]), tile("family", t("family_lists"), "", ICONS.tasks), tile("people", t("people"), "", ICONS.people)))];
   }
   function kidsScreen() {
     var v = S.kids, tab = S.kidsTab || "stars";
@@ -1098,7 +1247,7 @@
   }
   function staffWork() {
     if (!S.me || S.me.role !== "member") return null;
-    return [hoursCard(), daysOffCard(), outOfButton()];
+    return [hoursCard(), daysOffCard(), outOfButton(), el("button", { class: "btn wide span", type: "button", text: t("k_manual"), click: openManual })];
   }
 
   // For admins, under People: each staff member's hours and pay, rate, suggested hours and days off.
@@ -1559,13 +1708,14 @@
     if (id === "shop") loadShop();
     if (id === "kitchen") loadKitchen();
     if (id === "children") loadKids();
+    if (id === "family") loadFamily();
     render();
   }
   // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
   function topbar() {
     var admin = S.me.role === "admin";
     function item(id, label) {
-      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children"));
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family"));
       return el("button", { type: "button", "aria-current": here ? "page" : false, text: label, click: function () { goTab(id); } });
     }
     return el("div", { class: "topbar" },
@@ -1575,7 +1725,7 @@
   }
   function nav() {
     function item(id, label, d) {
-      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children"));
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family"));
       return el("button", { type: "button", "aria-current": here ? "page" : false, click: function () { goTab(id); } }, icon(d), el("span", { text: label }));
     }
     return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("kitchen", t("kitchen"), ICONS.kitchen), item("shop", t("shopping"), ICONS.shop), item("more", t("more"), ICONS.more)));
@@ -1795,6 +1945,8 @@
           } }))
       ];
     }
+    if (sh.kind === "record") return recordForm();
+    if (sh.kind === "manual") return manualBody();
     if (sh.kind === "pitem") {
       var pf = S.form, kids = S.kids.children;
       var whoBox = el("div", { class: "pills" });
@@ -2474,7 +2626,7 @@
     else if (S.screen === "board") parts = boardScreen();
     else {
       var admin = S.me.role === "admin";
-      parts = [topbar()].concat(admin && S.tab === "more" ? moreScreen() : admin && S.tab === "children" ? kidsScreen() : admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
+      parts = [topbar()].concat(admin && S.tab === "more" ? moreScreen() : admin && S.tab === "children" ? kidsScreen() : admin && S.tab === "family" ? familyScreen() : admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
       if (admin) parts = parts.concat([nav()], recParts());
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));

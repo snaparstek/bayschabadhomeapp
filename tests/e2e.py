@@ -67,7 +67,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple','kids','addChild','giveStar','takeStar','saveProgramItem','savePrize','givePrize','saveChild','makeDeviceLink','stopDeviceLink','setWelcome']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple','kids','addChild','giveStar','takeStar','saveProgramItem','savePrize','givePrize','saveChild','makeDeviceLink','stopDeviceLink','setWelcome','records','saveRecord','removeRecord','recordDone','upcoming']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -464,6 +464,31 @@ with sync_playwright() as p:
     expect(a.locator(".kid-row", has_text="Kids' board").get_by_role("button", name="Switch off")).to_have_count(0)
     tab.reload(); expect(tab.get_by_text("This link no longer works")).to_be_visible()
     ok("the TV display shows the children and the meals; a board link switched off stops working")
+
+    # --- house and family lists (build 37): an appointment, a return that becomes a task, a Hebrew date; coming up on the admin's day
+    a.get_by_role("navigation").get_by_role("button", name="More").click(); a.locator(".more-tile", has_text="Family").click()
+    a.get_by_role("button", name="Add an appointment").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Title", exact=True).fill("Dentist"); dlg.get_by_role("button", name="Dentist", exact=True).click(); dlg.get_by_label("For whom").fill("Levi")
+    dlg.get_by_label("Date", exact=True).fill("2026-12-16"); dlg.get_by_label("Time").fill("15:30"); dlg.get_by_role("button", name="Booked", exact=True).click()
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    expect(a.get_by_text("Tomorrow 3:30 PM · Dentist · Levi")).to_be_visible(); shot(a, "45-appointments")
+    a.locator(".pills.scroll").get_by_role("button", name="Returns", exact=True).click()
+    a.get_by_role("button", name="Add a return").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Item").fill("Blue sweater"); dlg.get_by_label("Return by").fill("2026-12-20"); dlg.get_by_role("button", name="Save", exact=True).click()
+    expect(a.locator(".row", has_text="Blue sweater").get_by_role("button", name="Returned")).to_be_visible()
+    a.locator(".pills.scroll").get_by_role("button", name="Dates", exact=True).click()
+    a.get_by_role("button", name="Add a date").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Who").fill("Zeidy"); dlg.get_by_label("Day of the month").fill("14"); dlg.get_by_role("button", name="Adar", exact=True).click()
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("Tue, Mar 23 · Birthday · 14 Adar")).to_be_visible(); shot(a, "46-dates")
+    ok("family lists: an appointment, a return and a birthday by its Hebrew date, each shown by when it comes")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    up = a.locator("section.card", has=a.get_by_role("heading", name="Coming up"))
+    expect(up.get_by_text("Dentist", exact=True)).to_be_visible(); expect(up.get_by_text("Blue sweater")).to_be_visible(); shot(a, "47-coming-up")
+    a.get_by_role("button", name="Today", exact=True).click()
+    expect(a.get_by_text("Return: Blue sweater")).to_have_count(0)
+    a.get_by_role("button", name="This week", exact=True).click(); expect(a.get_by_text("Return: Blue sweater")).to_be_visible()
+    a.get_by_role("button", name="Today", exact=True).click()
+    ok("the admin's day shows what is coming up; the return is a task on Friday, before its date")
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
 
