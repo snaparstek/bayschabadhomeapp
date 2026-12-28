@@ -208,3 +208,12 @@ input[type="date"] { width: 100%; height: 48px; border-radius: 14px; border: 1px
 .wheel-in::-webkit-scrollbar { display: none; }
 .wheel-in > div { height: 20px; line-height: 20px; padding: 0 8px; scroll-snap-align: center; text-align: center; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wheel-in > .none { font-size: 14px; font-weight: 400; color: var(--muted); opacity: .75; }
+
+/* steps inside a task (build 33): listed under the task's title in its card, and edited in the task panel */
+.row.task .steps { margin: 4px 0 0; padding: 0 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.row.task.is-done .steps { text-decoration: line-through; }
+.step-edit { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.step-line { display: flex; gap: 8px; align-items: center; }
+.step-line input { flex: 1; min-width: 0; }
+.step-edit .step-es { font-size: 14px; }
+.step-edit select { justify-self: start; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--mid); background: #FFFFFF; color: var(--ink); font: inherit; font-size: 14px; }

@@ -277,7 +277,7 @@ test('a person sees only their own tasks, and nothing about how often or how hea
   const hers = day(helper);
   assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
   assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
-  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'status', 'title']);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'status', 'steps', 'title', 'urgency']);
   assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
 });
 
@@ -469,6 +469,142 @@ test('someone who was switched off gets no new tasks', () => {
   app.post({ action: 'setActive', session: admin.session, id: H, active: false });
   day(admin);
   assert.strictEqual(app.sheets.Schedule.rows.length, 1);
+});
+
+// ---- build 20: Jewish days, seasons, times a year, lead days, urgency, steps
+test('Jewish days fall on the right dates (checked against Hebcal for 5787 and 5788)', () => {
+  const { app } = house();
+  const on = (key, hy) => app.ctx.iso_(app.ctx.jewishDay_(key, hy));
+  const want = { 'tu-bishvat': '2027-01-23', 'purim': '2027-03-23', 'pesach': '2027-04-22', 'lag-baomer': '2027-05-25', 'shavuos': '2027-06-11',
+    'gimmel-tammuz': '2027-07-08', 'elul': '2027-09-03', 'tisha-bav': '2027-08-12' };
+  Object.keys(want).forEach((k) => assert.strictEqual(on(k, 5787), want[k], k));
+  assert.strictEqual(on('rosh-hashana', 5788), '2027-10-02');
+  assert.strictEqual(on('yom-kippur', 5788), '2027-10-11');
+  assert.strictEqual(on('sukkos', 5788), '2027-10-16');
+  assert.strictEqual(on('simchas-torah', 5788), '2027-10-24');
+  assert.strictEqual(on('chanukah', 5788), '2027-12-25');
+  assert.strictEqual(on('chanukah', 5787), '2026-12-05');
+  assert.strictEqual(on('yud-tes-kislev', 5787), '2026-11-29');
+  assert.strictEqual(on('yud-shevat', 5787), '2027-01-18');
+  assert.strictEqual(on('yud-alef-nissan', 5787), '2027-04-18');
+});
+
+test('a yearly task two weeks before Pesach comes in the week it is due, on that day', () => {
+  const { app, task, day, admin, A } = house('2027-04-05T15:00:00Z');   // Monday; Pesach is Thursday April 22
+  const id = task(A, { titleEn: 'Clean the car for Pesach', frequency: 'yearly', anchorType: 'jewish', anchorValue: 'pesach', lead: 14 });
+  assert.strictEqual(day(admin).tasks.length, 1);
+  assert.strictEqual(day(admin).tasks[0].date, '2027-04-08', 'Thursday April 8, fourteen days before');
+  const lib = app.post({ action: 'tasks', session: admin.session }).tasks.find((t) => t.id === id);
+  assert.deepStrictEqual([lib.anchorType, lib.anchorValue, lib.lead], ['jewish', 'pesach', 14]);
+  app.at('2027-04-12T15:00:00Z');
+  assert.strictEqual(day(admin).tasks.length, 0, 'once a year: not the next week');
+});
+
+test('due on Yom Tov or Shabbos, it goes on the working day before', () => {
+  const { task, day, admin, A } = house('2027-04-19T15:00:00Z');       // Monday of Pesach week
+  task(A, { titleEn: 'On Pesach itself', frequency: 'yearly', anchorType: 'jewish', anchorValue: 'pesach', lead: 0 });
+  assert.strictEqual(day(admin).tasks[0].date, '2027-04-21', 'Erev Pesach');
+});
+
+test('a season, a date, and Elul', () => {
+  const { task, day, admin, A } = house('2027-06-20T15:00:00Z');   // Sunday; summer starts Monday June 21
+  task(A, { titleEn: 'Summer', frequency: 'yearly', anchorType: 'season', anchorValue: 'summer' });
+  task(A, { titleEn: 'A date', frequency: 'yearly', anchorType: 'date', anchorValue: '06-24' });
+  const mine = day(admin).tasks.map((t) => t.title + ' ' + t.date).sort();
+  assert.deepStrictEqual(mine, ['A date 2027-06-24', 'Summer 2027-06-21']);
+  const later = house('2027-08-30T15:00:00Z');
+  later.task(later.A, { titleEn: 'Check the mezuzos', frequency: 'yearly', anchorType: 'jewish', anchorValue: 'elul' });
+  assert.ok(later.day(later.admin).tasks.some((t) => t.title === 'Check the mezuzos' && t.date === '2027-09-03'), '1 Elul is Friday September 3');
+});
+
+test('so many times a year: spread out, one of them pinned to its day', () => {
+  const { app, task, admin, A } = house('2027-01-03T15:00:00Z');
+  const id = task(A, { titleEn: 'AC filters', frequency: '3 times a year', anchorType: 'jewish', anchorValue: 'pesach', lead: 7 });
+  const due = app.ctx.dueDates_(app.ctx.tasks_().list.find((t) => t.id === id), '2027-06-01').filter((d) => d.startsWith('2027'));
+  assert.ok(due.includes('2027-04-15'), 'one a week before Pesach');
+  assert.strictEqual(due.length, 3, 'three in the year');
+  const gaps = due.slice(1).map((d, i) => app.ctx.dayNum_(d) - app.ctx.dayNum_(due[i]));
+  assert.ok(gaps.every((g) => g >= 120 && g <= 125), 'about four months apart: ' + gaps);
+  // with no day of its own, still three a year, spread
+  const free = task(A, { titleEn: 'Twice', frequency: '2 times a year' });
+  const two = app.ctx.dueDates_(app.ctx.tasks_().list.find((t) => t.id === free), '2027-06-01').filter((d) => d.startsWith('2027'));
+  assert.strictEqual(two.length, 2);
+  assert.strictEqual(app.post({ action: 'saveTask', session: admin.session, titleEn: 'x', area: 'Home', category: 'Cleaning', frequency: '13 times a year', weight: 2, owner: A }).error, 'bad_frequency');
+});
+
+test('a one-time task tied to a Jewish day comes once, at the next one', () => {
+  const { app, task, day, admin, A } = house('2027-03-15T15:00:00Z');   // Monday; Purim is Tuesday March 23
+  task(A, { titleEn: 'Order mishloach manos', frequency: 'one-time', anchorType: 'jewish', anchorValue: 'purim', lead: 7 });
+  assert.strictEqual(day(admin).tasks.find((t) => t.title === 'Order mishloach manos').date, '2027-03-16');
+  app.at('2027-03-22T15:00:00Z');
+  assert.ok(!day(admin).tasks.some((t) => t.title === 'Order mishloach manos' && t.date > '2027-03-16'), 'only once');
+});
+
+test('urgent and start of the week go on the first working day', () => {
+  const { task, day, admin, A } = house();   // Monday
+  ['One', 'Two', 'Three'].forEach((n) => task(A, { titleEn: n, weight: 4 }));
+  task(A, { titleEn: 'Start', urgency: 'start of week' });
+  task(A, { titleEn: 'Now', frequency: 'one-time', urgency: 'urgent' });
+  const mine = day(admin).tasks;
+  assert.strictEqual(mine.find((t) => t.title === 'Start').date, '2026-12-14');
+  const now = mine.find((t) => t.title === 'Now');
+  assert.strictEqual(now.urgency, 'urgent');
+});
+
+test('what a task needs is checked: a time of year, lead days, urgency and steps', () => {
+  const { app, admin, A } = house();
+  const save = (over) => app.post(Object.assign({ action: 'saveTask', session: admin.session, titleEn: 'x', area: 'Home', category: 'Cleaning', frequency: 'yearly', weight: 2, owner: A }, over));
+  assert.strictEqual(save({ anchorType: 'jewish', anchorValue: 'xmas' }).error, 'bad_anchor');
+  assert.strictEqual(save({ anchorType: 'date', anchorValue: '02-30' }).error, 'bad_anchor');
+  assert.strictEqual(save({ anchorType: 'moon', anchorValue: 'full' }).error, 'bad_anchor');
+  assert.strictEqual(save({ anchorType: 'season', anchorValue: 'summer', lead: 500 }).error, 'bad_lead');
+  assert.strictEqual(save({ urgency: 'whenever' }).error, 'bad_urgency');
+  assert.strictEqual(save({ steps: [{ titleEn: 'a', frequency: 'hourly' }] }).error, 'bad_steps');
+  assert.strictEqual(save({ steps: 'no' }).error, 'bad_steps');
+  const weekly = save({ frequency: 'weekly', anchorType: 'jewish', anchorValue: 'pesach' });
+  assert.strictEqual(weekly.ok, true);
+  const row = app.sheets.Tasks.rows.find((r) => r[0] === weekly.id);
+  assert.strictEqual(row[9], '', 'a weekly task is not tied to a time of year');
+});
+
+test('steps: one card and one tick; a step with its own turn shows only the first time in each turn', () => {
+  const { app, task, day, admin, A } = house();
+  const id = task(A, { titleEn: 'Set up the licht', days: ['fri'], steps: [{ titleEn: 'Put in candles' }, { titleEn: 'Shine the licht', titleEs: 'Brillar', frequency: 'monthly' }] });
+  const lib = app.post({ action: 'tasks', session: admin.session });
+  assert.strictEqual(lib.tasks.filter((t) => t.titleEn === 'Shine the licht').length, 0, 'a step is not a task of its own');
+  assert.deepStrictEqual(lib.tasks.find((t) => t.id === id).steps.map((s) => s.titleEn + '/' + s.frequency), ['Put in candles/', 'Shine the licht/monthly']);
+  let mine = day(admin).tasks;
+  assert.strictEqual(mine.length, 1, 'only the task is on the day');
+  assert.deepStrictEqual(mine[0].steps, ['Put in candles', 'Shine the licht'], 'the first Friday of the month: both');
+  app.at('2026-12-21T15:00:00Z');
+  mine = day(admin).tasks;
+  assert.deepStrictEqual(mine.find((t) => t.date === '2026-12-25').steps, ['Put in candles'], 'later in the month: only the step done every time');
+  // changing the steps: one kept, one dropped, one added
+  const steps = app.post({ action: 'tasks', session: admin.session }).tasks.find((t) => t.id === id).steps;
+  const r = app.post({ action: 'saveTask', session: admin.session, id, titleEn: 'Set up the licht', area: 'Home', category: 'Cleaning', frequency: 'weekly', days: ['fri'], weight: 2, owner: A,
+    steps: [{ id: steps[0].id, titleEn: 'Put in new candles' }, { titleEn: 'Fill the oil' }] });
+  assert.strictEqual(r.ok, true);
+  const now = app.post({ action: 'tasks', session: admin.session }).tasks.find((t) => t.id === id).steps.map((s) => s.titleEn);
+  assert.deepStrictEqual(now, ['Put in new candles', 'Fill the oil']);
+  assert.strictEqual(app.post({ action: 'saveTask', session: admin.session, id, titleEn: 'Set up the licht', area: 'Home', category: 'Cleaning', frequency: 'weekly', days: ['fri'], weight: 2, owner: A }).ok, true);
+  assert.strictEqual(app.post({ action: 'tasks', session: admin.session }).tasks.find((t) => t.id === id).steps.length, 2, 'saved without steps: they stay');
+  const hers = app.post({ action: 'day', session: admin.session }).tasks.find((t) => t.date === '2026-12-25');
+  assert.ok(hers.steps.includes('Fill the oil'));
+});
+
+test('steps and a time of year said out loud are kept', () => {
+  const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' }, understood: JSON.stringify({ tasks: [
+    { title: 'Kasher the kitchen', frequency: 'yearly', when: 'pesach', lead_days: 3, steps: [{ title: 'Boil the pots' }, { title: 'Cover the counters', frequency: 'nonsense' }] },
+    { title: 'Fix the gate', frequency: 'one-time', urgent: true }] }) });
+  app.at(MON);
+  const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
+  const r = app.post({ action: 'sayTask', session: admin.session, audio: Buffer.from('x').toString('base64') });
+  assert.strictEqual(r.added, 2);
+  const lib = app.post({ action: 'tasks', session: admin.session }).tasks;
+  const k = lib.find((t) => t.titleEn === 'Kasher the kitchen');
+  assert.deepStrictEqual([k.anchorType, k.anchorValue, k.lead, k.pending], ['jewish', 'pesach', 3, true]);
+  assert.deepStrictEqual(k.steps.map((s) => s.titleEn + '/' + s.frequency), ['Boil the pots/', 'Cover the counters/']);
+  assert.strictEqual(lib.find((t) => t.titleEn === 'Fix the gate').urgency, 'urgent');
 });
 
 console.log('\n' + passed + ' checks passed');
