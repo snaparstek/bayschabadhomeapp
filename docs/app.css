@@ -319,3 +319,4 @@ body.blue { background: linear-gradient(180deg, #FFFFFF 0%, #F6F9FD 100%) fixed;
 body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
 .more-tile.blue { border-color: #CFDDED; color: #1C2F47; background: linear-gradient(180deg, #FFFFFF, #F6F9FD); }
 .chip.over { background: var(--tag); color: var(--tag-ink); }
+.contact-box { display: grid; gap: 6px; margin: 10px 0; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }

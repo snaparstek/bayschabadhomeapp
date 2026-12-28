@@ -114,7 +114,7 @@
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
       "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
       "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template",
-      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind", "empty_list", "bad_prep"];
+      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind", "empty_list", "bad_prep", "bad_email", "no_order_email", "not_sent"];
     if (j.error === "day_off") return t("day_off_err");
     if (/^missing_/.test(j.error || "")) return t("missing");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
@@ -1859,7 +1859,11 @@
     } else body = open.sort(byRow).concat(got.sort(byRow)).map(shopRowEl);
     return el("section", { class: "card" + (k ? "" : " attention") },
       el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }),
-        el("div", { class: "card-tools" }, one && k ? sayAislesButton(k, false) : null, el("span", { class: "chip", text: String(open.length) }))),
+        el("div", { class: "card-tools" }, one && k ? sayAislesButton(k, false) : null,
+          s && s.byEmail && open.length ? el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("email_order"), click: function () {
+            shopDo("emailOrder", { store: k }, function (j) { S.note = j.ok ? t("order_sent", { n: j.ordered }) : errorText(j); });
+          } }) : null,
+          el("span", { class: "chip", text: String(open.length) }))),
       body);
   }
   function shopList(v) {
@@ -1991,6 +1995,49 @@
     var box = el("div", { class: "pills" });
     options.forEach(function (o) { box.appendChild(el("button", { type: "button", "aria-pressed": String(current === o[0]), text: o[1], click: function () { pick(o[0]); } })); });
     return box;
+  }
+  // Where a person's messages go (build 41): an email address, email or nothing, and the calendar their appointments go into.
+  function contactBox(p) {
+    var f = S.contact;
+    if (!f || f.id !== p.id) {
+      S.contact = { id: p.id, loading: true };
+      api("contactOf", { id: p.id }).then(function (j) { if (j.ok && S.contact && S.contact.id === p.id) { S.contact = { id: p.id, email: j.email, channel: j.channel, calendar: j.calendar }; render(); } }).catch(function () {});
+      return null;
+    }
+    if (f.loading) return null;
+    return el("div", { class: "contact-box" },
+      el("label", { for: "c-email", text: t("f_email") }),
+      el("input", { id: "c-email", type: "email", maxlength: "120", autocomplete: "off", value: f.email || "", input: function (e) { f.email = e.target.value; } }),
+      el("div", { class: "room", text: t("messages_by") }),
+      pills([["email", t("f_email")], ["none", t("no_messages")]], f.channel || "email", function (x) { f.channel = x; render(); }),
+      el("label", { for: "c-cal", text: t("calendar") }),
+      el("input", { id: "c-cal", type: "email", maxlength: "120", autocomplete: "off", value: f.calendar || "", input: function (e) { f.calendar = e.target.value; } }),
+      el("button", { class: "btn wide", type: "button", disabled: S.busy, text: t("save"), click: function () {
+        S.busy = true; render();
+        api("setContact", { id: p.id, email: f.email, channel: f.channel, calendar: f.calendar }).then(function (j) { S.busy = false; S.note = j.ok ? t("saved") : errorText(j); render(); })
+          .catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+      } }));
+  }
+  // A store's order by email (build 41): its address, subject and template, with {items} and {date}.
+  function orderBox(name) {
+    var f = S.orderSet;
+    if (!f || f.store !== name) {
+      S.orderSet = { store: name, loading: true };
+      api("orderSettings", { store: name }).then(function (j) { if (j.ok && S.orderSet && S.orderSet.store === name) { S.orderSet = { store: name, byEmail: j.byEmail, email: j.email, subject: j.subject, template: j.template }; render(); } }).catch(function () {});
+      return null;
+    }
+    if (f.loading) return null;
+    return el("div", { class: "contact-box" },
+      el("div", { class: "room", text: t("ordered_by") }),
+      pills([[false, t("in_person")], [true, t("by_email")]], !!f.byEmail, function (x) { f.byEmail = x; render(); }),
+      f.byEmail ? [el("label", { for: "o-email", text: t("f_email") }), el("input", { id: "o-email", type: "email", maxlength: "120", autocomplete: "off", value: f.email || "", input: function (e) { f.email = e.target.value; } }),
+        el("label", { for: "o-subject", text: t("email_subject") }), el("input", { id: "o-subject", type: "text", maxlength: "120", autocomplete: "off", value: f.subject || "", input: function (e) { f.subject = e.target.value; } }),
+        el("label", { for: "o-template", text: t("email_text") }), el("textarea", { id: "o-template", rows: "5", maxlength: "3000", value: f.template || "", input: function (e) { f.template = e.target.value; } })] : null,
+      el("button", { class: "btn wide", type: "button", disabled: S.busy, text: t("save"), click: function () {
+        S.busy = true; render();
+        api("saveOrderSettings", { store: name, byEmail: !!f.byEmail, email: f.email, subject: f.subject, template: f.template }).then(function (j) { S.busy = false; S.note = j.ok ? t("saved") : errorText(j); render(); if (j.ok) loadShop(); })
+          .catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+      } }));
   }
   function linkFor(key) { return location.origin + location.pathname + "#k=" + key; }
   function sheetBody() {
@@ -2854,6 +2901,7 @@
         el("label", { text: t("store_group") }),
         pills(STORE_GROUPS.map(function (g) { return [g, t("group_" + g)]; }), sf.group, function (g) { sf.group = g; render(); }),
         sf.oldName ? pills([[true, t("switch_on")], [false, t("switch_off")]], sf.active, function (a) { sf.active = a; render(); }) : null,
+        sfo ? orderBox(sfo.name) : null,
         sfo ? [el("label", { text: t("aisles") }), sfo.aisles.length ? el("div", { class: "small quiet", text: sfo.aisles.join(" · ") }) : null, sayAislesButton(sfo.name, true)] : null,
         el("div", { class: "note", role: "status", text: S.note }),
         el("div", { class: "btn-row" },
@@ -2882,6 +2930,7 @@
       return [
         el("h2", { text: p.name }),
         el("div", { class: "small quiet", text: t(p.role) + " · " + personStatus(p) }),
+        contactBox(p),
         el("div", { class: "note", role: "status", text: S.note }),
         p.active && p.role === "admin" ? pills([[true, t("asks_not_done")]], !!p.notDoneTo, function () {
           act("notDoneTo", { id: p.notDoneTo ? "" : p.id }, function () { p.notDoneTo = !p.notDoneTo; render(); loadPeople(); });

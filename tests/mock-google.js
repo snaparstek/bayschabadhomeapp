@@ -30,6 +30,7 @@ function load(options = {}) {
   const sheets = {};
   const files = [];
   const fetched = [];
+  const mails = [], calendar = [];
   const propsApi = {
     getProperty: (k) => (k in props ? props[k] : null),
     setProperty(k, v) { props[k] = String(v); },
@@ -93,6 +94,14 @@ function load(options = {}) {
         return { getResponseCode: () => 200, getContentText: () => '{}' };
       }
     },
+    MailApp: { sendEmail(m) { mails.push(m); }, getRemainingDailyQuota: () => 100 },
+    CalendarApp: {
+      getCalendarById(id) {
+        return { createEvent(title, start, end) { const e = { id: 'ev' + calendar.length, cal: id, title, start, end, deleted: false, getId() { return this.id; }, deleteEvent() { this.deleted = true; } }; calendar.push(e); return e; },
+          createAllDayEvent(title, start) { return this.createEvent(title, start, null); }, getEventById: (eid) => calendar.find((e) => e.id === eid) || null };
+      },
+      getDefaultCalendar: () => ({})
+    },
     ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyHours() { return this; }, create() {} }), deleteTrigger() {} },
     Logger: { log() {} }
   };
@@ -103,7 +112,7 @@ function load(options = {}) {
   ctx.now_ = () => Date.now() + offset;
   const setTime = (iso) => { offset = new Date(iso).getTime() - Date.now(); };   // e.g. '2026-12-14T15:00:00Z'
   return {
-    ctx, props, sheets, files, fetched,
+    ctx, props, sheets, files, fetched, mails, calendar,
     later(ms) { offset += ms; },
     at: setTime,
     get: () => JSON.parse(ctx.doGet().text),

@@ -543,6 +543,18 @@ with sync_playwright() as p:
     shabbos.get_by_text("Cohen family · 5").click(); a.get_by_role("dialog").get_by_role("button", name="Coming", exact=True).click()
     expect(shabbos.get_by_text("Coming", exact=True)).to_be_visible()
     ok("guests: the list pasted in, a Shabbos meal planned with its seats, inviting with a call button, and the answer kept")
+
+    # --- messages (build 41): where a person's email goes; a store that takes orders by email
+    go_people(a); a.get_by_role("button", name="Dov", exact=True).click(); dlg = a.get_by_role("dialog")
+    dlg.locator("#c-email").fill("dov@example.com"); dlg.get_by_role("button", name="Save", exact=True).click(); expect(dlg.get_by_text("Saved")).to_be_visible(); shot(a, "52-contact")
+    dlg.get_by_role("button", name="Close", exact=True).first.click()
+    a.get_by_role("navigation").get_by_role("button", name="Shopping").click(); a.get_by_role("button", name="Stores", exact=True).click()
+    a.get_by_role("button", name="Costco", exact=True).click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_role("button", name="By email", exact=True).click(); dlg.locator("#o-email").fill("orders@costco.example"); dlg.locator("#o-template").fill("Please send:\n{items}")
+    dlg.locator(".contact-box").get_by_role("button", name="Save", exact=True).click(); expect(dlg.get_by_text("Saved")).to_be_visible()
+    dlg.get_by_role("button", name="Close", exact=True).first.click()
+    ok("an admin sets where a person's messages go, and a store that takes orders by email")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()

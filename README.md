@@ -46,6 +46,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 - `node tests/family.test.js` runs the family list checks: appointments, returns and their tasks, Hebrew and English dates, the school calendar, renewals, contacts and the house manual.
 - `node tests/plans.test.js` runs the checks of trips and packing, events and their preparation, setups (photos) and lists for others.
 - `node tests/guests.test.js` runs the guest checks: the pasted guest list, planning Shabbos meals, invitations and visits.
+- `node tests/messages.test.js` runs the message checks: tomorrow's list, the week and staff pay by email, requests, store orders, and Google Calendar.
 - `node tests/serve.js` starts a stand-in house on a computer (screens on `http://localhost:8790/`, passphrase `open sesame`), and `python3 tests/e2e.py` drives the real screens through it in a browser. Neither touches the real Sheet.
 
 ## One-time setup
@@ -132,3 +133,13 @@ Recordings are sent to OpenAI to be turned into text. If a recording arrives whi
 - Every real screen of the app beyond the frame: tasks, hours, menus, shopping, guests and the rest.
 
 The full specification is kept in the Claude project "The Bays Chabad", in the document `bays-chabad-home-app-spec.md`.
+
+## Turning on email and Google Calendar (once)
+
+The app sends email (each person's list the evening before, the week on Sunday morning, staff pay to admins, what was not done, requests, store orders) and puts appointments and events into Google Calendar. Google asks the owner to approve this once:
+
+1. Open the Sheet, then Extensions, then Apps Script.
+2. At the top, choose the function `turnOnMessages` and press Run.
+3. Approve when Google asks (sending email as you, and your calendars).
+
+Until this is done, nothing is sent. Each person's email address and calendar are set in the app, under More, People, tapping the person. Another person's calendar (Gitel's) only works if it is shared with the owner's Google account with permission to make changes.

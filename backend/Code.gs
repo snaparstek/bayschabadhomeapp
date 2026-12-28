@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '27';
+var BUILD = '28';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -216,7 +216,12 @@ var ROUTES = {
   removeInvite:    { who: 'admin',  run: removeInvite_ },
   startInviting:   { who: 'admin',  run: startInviting_ },
   setSeats:        { who: 'admin',  run: setSeats_ },
-  guestHistory:    { who: 'admin',  run: guestHistory_ }
+  guestHistory:    { who: 'admin',  run: guestHistory_ },
+  setContact:      { who: 'admin',  run: setContact_ },
+  contactOf:       { who: 'admin',  run: contactOf_ },
+  emailOrder:      { who: 'admin',  run: emailOrder_ },
+  orderSettings:   { who: 'admin',  run: orderSettings_ },
+  saveOrderSettings: { who: 'admin', run: saveOrderSettings_ }
 };
 
 function doPost(e) {
@@ -2184,14 +2189,14 @@ function setStaple_(c) {
 }
 
 function stores_() {
-  var t = table_('Stores', ['name', 'order', 'group', 'active', 'aisles']);
+  var t = table_('Stores', ['name', 'order', 'group', 'active', 'aisles', 'how it is bought']);
   var list = [];
   for (var r = 1; r < t.values.length; r++) {
     var v = t.values[r], name = String(v[t.col.name] || '').trim();
     if (!name) continue;
     var group = String(v[t.col.group] || '').trim().toLowerCase();
     list.push({ row: r + 1, name: name, order: Number(v[t.col.order]) || 999, group: STORE_GROUPS.indexOf(group) > -1 ? group : 'main',
-      active: String(v[t.col.active]).trim().toLowerCase() !== 'no',
+      active: String(v[t.col.active]).trim().toLowerCase() !== 'no', byEmail: cellText_(v[t.col['how it is bought']]) === 'email order',
       aisles: cellText_(v[t.col.aisles]).split('|').map(function (x) { return x.trim(); }).filter(String) });
   }
   list.sort(function (a, b) { return a.order - b.order; });
@@ -2325,7 +2330,7 @@ function shopView_() {
     .map(function (r) { return { id: r.id, item: known[r.item] ? r.item : '', text: r.text, by: names[r.by] || '' }; });
   return {
     ok: true, today: today, requests: requests,
-    stores: st.list.map(function (x) { return { name: x.name, group: x.group, active: x.active, aisles: x.aisles }; }),
+    stores: st.list.map(function (x) { return { name: x.name, group: x.group, active: x.active, aisles: x.aisles, byEmail: x.byEmail }; }),
     items: it.list.map(function (x) {
       return { id: x.id, name: x.name, nameEs: x.nameEs, store: x.store, backup: x.backup, category: x.category, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active, aisles: x.aisles };
     }),
@@ -3075,6 +3080,7 @@ function saveRecord_(c) {
     appendRows_(rt.t, [cells]);
   }
   if (kind === 'returns') returnTask_(c, id);
+  if (kind === 'appointments') calendarSync_('appointments', id);
   return recordsView_(kind, { saved: id });
 }
 /** A return's task: "Return the …", due the working day before its return-by date, for whoever added it; off once it is returned. */
@@ -3101,6 +3107,7 @@ function removeRecord_(c) {
   if (!RECORDS[kind]) return fail_('bad_kind');
   var rt = recordTable_(kind), x = rt.list.filter(function (r) { return r.id === String(b.id || ''); })[0];
   if (!x) return fail_('no_such_row');
+  if (kind === 'appointments') { setCell_(rt.t, x.row, 'status', 'done'); calendarSync_('appointments', x.id); }
   setCell_(rt.t, x.row, 'id', '');
   if (kind === 'returns' && x.task) {
     var tk = tasks_(), task = tk.list.filter(function (t) { return t.id === x.task; })[0];
@@ -3115,7 +3122,7 @@ function recordDone_(c) {
   var x = rt.list.filter(function (r) { return r.id === String(b.id || ''); })[0];
   if (!x) return fail_('no_such_row');
   if (kind === 'returns') { setCell_(rt.t, x.row, 'status', 'returned'); setCell_(rt.t, x.row, 'returned on', today_()); returnTask_(c, x.id); }
-  if (kind === 'appointments') setCell_(rt.t, x.row, 'status', 'done');
+  if (kind === 'appointments') { setCell_(rt.t, x.row, 'status', 'done'); calendarSync_('appointments', x.id); }
   if (kind === 'renewals') {
     var step = { monthly: [0, 1], yearly: [1, 0], 'every 2 years': [2, 0], 'every 5 years': [5, 0], 'every 10 years': [10, 0] }[x.repeats];
     if (step && isIso_(x.due)) {
@@ -3315,11 +3322,14 @@ function saveEvent_(c) {
   });
   appendRows_(tk.t, tasks);
   appendRows_(pr.t, lines);
+  calendarSync_('events', id);
   return eventsView_({ saved: id });
 }
 function removeEvent_(c) {
   var b = c.body, ev = rows_('Events', EVENT_COLS, function (x) { return x.id; }), e = ev.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
   if (!e) return fail_('no_such_row');
+  setCell_(ev.t, e.row, 'date', '');
+  calendarSync_('events', e.id);
   setCell_(ev.t, e.row, 'id', '');
   var pr = rows_('Event prep', PREP_COLS), tk = tasks_();
   pr.list.forEach(function (p) {
@@ -3565,5 +3575,210 @@ function guestHistory_(c) {
       return { date: v['shabbos date'], meal: v.meal, dishes: menu.filter(function (m) { return m.date === day && m.meal === v.meal && dishes[m.dish]; }).map(function (m) { return dishes[m.dish]; }) };
     });
   return { ok: true, id: id, visits: visits };
+}
+
+// ---------------------------------------------------------------- messages and calendar (build 28, from the plan)
+/**
+ * Email first: each person's list for tomorrow (the evening before, at 8 pm), the week's snapshot and the staff pay for admins
+ * (Sunday at 8 am), what was not done (to whoever decides), "We're out of" requests (to admins), and order emails to stores
+ * that take orders by email. Nothing is sent on Shabbos or Yom Tov. Appointments and events go into Google Calendar: an
+ * appointment into its person's calendar (or every admin's), an event into every admin's. WhatsApp comes later.
+ * These use Gmail sending and Google Calendar, which the owner approves once by running turnOnMessages in the script editor.
+ */
+var CONTACT_COLS = ['id', 'email', 'message channel', 'calendar id'];
+function contacts_() {
+  var rows = rows_('Members', CONTACT_COLS, function (x) { return x.id; }).list, out = {};
+  rows.forEach(function (x) { out[x.id] = { email: x.email, channel: x['message channel'] || (x.email ? 'email' : ''), calendar: x['calendar id'] || x.email }; });
+  return out;
+}
+/** An admin sets where a person gets messages, and the calendar appointments go into. */
+function setContact_(c) {
+  var b = c.body, m = members_(), p = memberById_(m.list, String(b.id || ''));
+  if (!p) return fail_('no_such_person');
+  var email = String(b.email || '').trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail_('bad_email');
+  var cal = String(b.calendar || '').trim();
+  if (cal && !/^[^\s@]+@[^\s@]+$/.test(cal)) return fail_('bad_email');
+  var t = rows_('Members', CONTACT_COLS), row = t.list.filter(function (x) { return x.id === p.id; })[0];
+  setCell_(t.t, row.row, 'email', plain_(email, 120));
+  setCell_(t.t, row.row, 'message channel', b.channel === 'none' ? 'none' : 'email');
+  setCell_(t.t, row.row, 'calendar id', plain_(cal, 120));
+  return { ok: true };
+}
+function contactOf_(c) {
+  var p = contacts_()[String(c.body.id || '')];
+  return p ? { ok: true, email: p.email, channel: p.channel || 'email', calendar: p.calendar } : fail_('no_such_person');
+}
+function mail_(to, subject, text) {
+  if (!to) return false;
+  try { MailApp.sendEmail({ to: to, subject: subject, body: text, name: 'Bays Chabad Home' }); return true; } catch (e) { return false; }
+}
+function appLink_() { return PropertiesService.getScriptProperties().getProperty('APP_URL') || 'https://snaparstek.github.io/bayschabadhomeapp/'; }
+/** One person's tasks for a day, as lines, in their language. */
+function dayLines_(plan, member, date) {
+  return plan.sc.list.filter(function (r) { return r.owner === member.id && r.date === date && r.status !== 'moved'; }).map(function (r) {
+    var v = taskView_(plan, r, member.language);
+    return '- ' + v.title + (v.room ? ' (' + v.room + ')' : '') + (v.steps.length ? ': ' + v.steps.join(', ') : '');
+  });
+}
+var MSG_WORDS = {
+  en: { tomorrow: 'Your list for tomorrow', week: 'Your week', nothing: 'Nothing on your list.', open: 'Open the app', pay: 'Staff pay for last week', notDone: 'Not done today', asked: "Asked for: we're out of" },
+  es: { tomorrow: 'Tu lista para mañana', week: 'Tu semana', nothing: 'Nada en tu lista.', open: 'Abrir la app', pay: 'Pago del personal de la semana pasada', notDone: 'Sin hacer hoy', asked: 'Pedidos: se acabó' }
+};
+/** Runs every hour (installed by turnOnMessages): sends what is due, never on Shabbos or Yom Tov. */
+function messagesTick() {
+  var props = PropertiesService.getScriptProperties(), today = today_(), hour = Number(Utilities.formatDate(new Date(now_()), TZ, 'HH'));
+  var restToday = !!dayOff_(today), restTomorrow = !!dayOff_(addDays_(today, 1));
+  if (restToday && !(hour >= 22 && !restTomorrow)) return { sent: 0 };          // after Shabbos or Yom Tov, from 10 pm
+  if (restTomorrow && hour >= 15) return { sent: 0 };                           // nothing on the afternoon before one
+  var sent = 0, plan = plan_(), people = members_().list.filter(function (p) { return p.active; }), cs = contacts_();
+  var once = function (key, fn) { if (props.getProperty(key)) return; props.setProperty(key, '1'); fn(); };
+  var nightly = Number(props.getProperty('NIGHTLY_HOUR')) || 20;
+  if (hour >= nightly && !restTomorrow) once('SENT_NIGHT_' + today, function () {
+    var tomorrow = addDays_(today, 1);
+    if (dayOff_(tomorrow)) return;
+    people.forEach(function (p) {
+      var to = cs[p.id] || {};
+      if (to.channel === 'none' || !to.email) return;
+      var w = MSG_WORDS[p.language === 'es' ? 'es' : 'en'], lines = dayLines_(plan, p, tomorrow);
+      if (mail_(to.email, w.tomorrow, (lines.length ? lines.join('\n') : w.nothing) + '\n\n' + w.open + ': ' + appLink_())) sent++;
+    });
+    var decider = notDoneTo_(props, plan) || '';
+    var missed = plan.sc.list.filter(function (r) { return r.date === today && r.status === 'open'; });
+    people.filter(function (p) { return p.role === 'admin' && (!decider || decider === p.id); }).forEach(function (p) {
+      var to = cs[p.id] || {};
+      if (!missed.length || to.channel === 'none' || !to.email) return;
+      var w = MSG_WORDS[p.language === 'es' ? 'es' : 'en'];
+      if (mail_(to.email, w.notDone + ' (' + missed.length + ')', missed.map(function (r) { return '- ' + taskView_(plan, r, p.language).title + ' · ' + (plan.names[r.owner] || ''); }).join('\n') + '\n\n' + w.open + ': ' + appLink_())) sent++;
+    });
+  });
+  if (weekday_(today) === 0 && hour >= 8) once('SENT_WEEK_' + today, function () {
+    var week = weekStart_(today), staff = staff_({ props: props, me: { role: 'admin' } }).people;
+    people.forEach(function (p) {
+      var to = cs[p.id] || {};
+      if (to.channel === 'none' || !to.email) return;
+      var w = MSG_WORDS[p.language === 'es' ? 'es' : 'en'], text = [];
+      for (var i = 0; i < 6; i++) {
+        var d = addDays_(week, i), lines = dayLines_(plan, p, d);
+        if (lines.length) text.push(Utilities.formatDate(new Date(d + 'T12:00:00Z'), 'UTC', 'EEEE, MMMM d') + '\n' + lines.join('\n'));
+      }
+      if (p.role === 'admin' && staff.length) {
+        var last = addDays_(week, -7);
+        text.push(w.pay + '\n' + staff.map(function (s) {
+          var wk = s.weeks.filter(function (x) { return x.week === last; })[0] || { hours: 0, amount: 0, paid: false };
+          return '- ' + s.name + ': ' + wk.hours + ' h · $' + Number(wk.amount).toFixed(2) + (wk.paid ? ' (paid)' : '');
+        }).join('\n'));
+      }
+      if (mail_(to.email, w.week, (text.length ? text.join('\n\n') : w.nothing) + '\n\n' + w.open + ': ' + appLink_())) sent++;
+    });
+  });
+  // "We're out of" requests not yet told to the admins
+  var told = props.getProperty('TOLD_REQUESTS') || '', waiting = shopping_().list.filter(function (r) { return r.status === 'requested'; });
+  var fresh = waiting.filter(function (r) { return told.indexOf(r.id) < 0; });
+  if (fresh.length) {
+    var items = {};
+    items_().list.forEach(function (x) { items[x.id] = x.name; });
+    people.filter(function (p) { return p.role === 'admin'; }).forEach(function (p) {
+      var to = cs[p.id] || {};
+      if (to.channel === 'none' || !to.email) return;
+      var w = MSG_WORDS[p.language === 'es' ? 'es' : 'en'];
+      if (mail_(to.email, w.asked, fresh.map(function (r) { return '- ' + (items[r.item] || r.text) + (plan.names[r.by] ? ' · ' + plan.names[r.by] : ''); }).join('\n') + '\n\n' + w.open + ': ' + appLink_())) sent++;
+    });
+    props.setProperty('TOLD_REQUESTS', waiting.map(function (r) { return r.id; }).join(','));
+  }
+  return { sent: sent };
+}
+/** Run once from the script editor: Google asks to approve sending email and using Calendar, and the hourly sending starts. */
+function turnOnMessages() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'messagesTick') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('messagesTick').timeBased().everyHours(1).create();
+  CalendarApp.getDefaultCalendar();
+  Logger.log('Messages are on. Remaining emails today: ' + MailApp.getRemainingDailyQuota());
+}
+
+/** The order email for a store that takes orders by email: the items to buy there, put into the store's template. */
+function emailOrder_(c) {
+  var st = stores_(), store = st.list.filter(function (s) { return s.name === String(c.body.store || ''); })[0];
+  if (!store) return fail_('no_such_store');
+  var t = rows_('Stores', ['name', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to'], function (x) { return x.name === store.name; }).list[0];
+  if (!t || t['how it is bought'] !== 'email order' || !t['order email']) return fail_('no_order_email');
+  var sh = shopping_(), items = {}, lines = [];
+  items_().list.forEach(function (x) { items[x.id] = x; });
+  var rows = sh.list.filter(function (r) { return r.status === 'to buy' && r.store === store.name && items[r.item] && r.pushed !== today_(); });
+  if (!rows.length) return fail_('empty_list');
+  rows.forEach(function (r) { lines.push('- ' + items[r.item].name + (r.quantity ? ' · ' + r.quantity : '')); });
+  var date = Utilities.formatDate(new Date(now_()), TZ, 'EEEE, MMMM d');
+  var body = (t['email template'] || 'Hello,\n\nPlease send:\n{items}\n\nThank you') .replace('{items}', lines.join('\n')).replace('{date}', date);
+  try {
+    MailApp.sendEmail({ to: t['order email'], subject: (t['email subject'] || 'Order for {date}').replace('{date}', date), body: body, replyTo: t['reply-to'] || undefined, name: 'Bays Chabad Home' });
+  } catch (e) { return fail_('not_sent'); }
+  var ot = rows_('Orders', ['id', 'store', 'items', 'email text', 'sent at', 'sent by', 'status']), id = newId_('N', ot.list.filter(function (x) { return x.id; }));
+  appendRows_(ot.t, [{ id: id, store: plain_(store.name, 60), items: rows.length, 'email text': plain_(body, 5000), 'sent at': stamp_(), 'sent by': c.me.id, status: 'sent' }]);
+  rows.forEach(function (r) { setCell_(sh.t, r.row, 'status', 'ordered'); setCell_(sh.t, r.row, 'order id', id); });
+  var view = shopView_();
+  view.ordered = rows.length;
+  return view;
+}
+/** A store's way of ordering: in person, or by email with its address, subject and template. */
+function saveOrderSettings_(c) {
+  var b = c.body, t = rows_('Stores', ['name', 'how it is bought', 'order email', 'email subject', 'email template', 'reply-to'], function (x) { return x.name === String(b.store || ''); });
+  var s = t.list[0];
+  if (!s) return fail_('no_such_store');
+  var email = String(b.email || '').trim();
+  if (b.byEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail_('bad_email');
+  setCell_(t.t, s.row, 'how it is bought', b.byEmail ? 'email order' : 'in person');
+  setCell_(t.t, s.row, 'order email', plain_(email, 120));
+  setCell_(t.t, s.row, 'email subject', plain_(String(b.subject || '').trim(), 120));
+  setCell_(t.t, s.row, 'email template', plain_(String(b.template || ''), 3000));
+  return { ok: true };
+}
+function orderSettings_(c) {
+  var s = rows_('Stores', ['name', 'how it is bought', 'order email', 'email subject', 'email template'], function (x) { return x.name === String(c.body.store || ''); }).list[0];
+  if (!s) return fail_('no_such_store');
+  return { ok: true, byEmail: s['how it is bought'] === 'email order', email: s['order email'], subject: s['email subject'], template: s['email template'] };
+}
+
+/** Puts an appointment (or event) into Google Calendar, or takes it out; the event ids are kept beside it. */
+function calendarSync_(kind, id) {
+  try {
+    var cs = contacts_(), admins = members_().list.filter(function (m) { return m.active && m.role === 'admin'; }), tab, x, title, start, end, allDay, gone;
+    if (kind === 'appointments') {
+      var rt = recordTable_('appointments');
+      x = rt.list.filter(function (r) { return r.id === id; })[0];
+      tab = rt.t;
+      if (!x) return;
+      gone = x.status === 'done' || !x.date;
+      title = x.title + (x.about ? ' · ' + x.about : '');
+      allDay = !x.time;
+      start = new Date(x.date + 'T' + (x.time || '00:00') + ':00');
+      end = new Date(start.getTime() + 60 * 60000);
+      var who = x.owner ? [x.owner] : admins.map(function (m) { return m.id; });
+    } else {
+      var ev = rows_('Events', ['id', 'name', 'date', 'calendar event ids'], function (r) { return r.id === id; });
+      x = ev.list[0]; tab = ev.t;
+      if (!x) return;
+      gone = !x.date; title = x.name; allDay = true; start = new Date(x.date + 'T00:00:00');
+      var who = admins.map(function (m) { return m.id; });
+      x.removed = false;
+    }
+    var cell = rows_(kind === 'appointments' ? 'Appointments' : 'Events', ['id', 'calendar event ids'], function (r) { return r.id === id; }).list[0];
+    var ids = {};
+    try { ids = JSON.parse(cell['calendar event ids'] || '{}'); } catch (e) { ids = {}; }
+    Object.keys(ids).forEach(function (cal) {
+      try { var e1 = CalendarApp.getCalendarById(cal).getEventById(ids[cal]); if (e1) e1.deleteEvent(); } catch (e) {}
+      delete ids[cal];
+    });
+    if (!gone) who.forEach(function (mid) {
+      var cal = (cs[mid] || {}).calendar;
+      if (!cal) return;
+      try {
+        var calendar = CalendarApp.getCalendarById(cal);
+        if (!calendar) return;
+        var made = allDay ? calendar.createAllDayEvent(title, start) : calendar.createEvent(title, start, end);
+        ids[cal] = made.getId();
+      } catch (e) {}
+    });
+    setCell_(rows_(kind === 'appointments' ? 'Appointments' : 'Events', ['id', 'calendar event ids']).t, cell.row, 'calendar event ids', JSON.stringify(ids));
+  } catch (err) {}
 }
 
