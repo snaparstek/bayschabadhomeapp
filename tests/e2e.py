@@ -67,7 +67,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple','kids','addChild','giveStar','takeStar','saveProgramItem','savePrize','givePrize','saveChild','makeDeviceLink','stopDeviceLink','setWelcome','records','saveRecord','removeRecord','recordDone','upcoming','trips','saveTrip','events','saveEvent','setups','saveSetup','outLists','saveOutList']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple','kids','addChild','giveStar','takeStar','saveProgramItem','savePrize','givePrize','saveChild','makeDeviceLink','stopDeviceLink','setWelcome','records','saveRecord','removeRecord','recordDone','upcoming','trips','saveTrip','events','saveEvent','setups','saveSetup','outLists','saveOutList','guests','saveGuest','importGuests','planGuest','inviteStatus']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -523,6 +523,23 @@ with sync_playwright() as p:
     assert a.get_by_role("link", name="WhatsApp").get_attribute("href").startswith("https://wa.me/?text=")
     a.get_by_role("dialog").get_by_role("button", name="Done").click()
     ok("a list for a babysitter is put together from typed lines and the app, and made into one message to send")
+
+    # --- guests (build 39): the list pasted in, a Shabbos meal planned, inviting, and an answer
+    a.get_by_role("navigation").get_by_role("button", name="More").click(); a.locator(".more-tile", has_text="Guests").click()
+    expect(a.locator("body.blue")).to_have_count(1)
+    a.get_by_role("button", name="Guest list", exact=True).click(); a.get_by_role("button", name="Paste a list").click()
+    a.get_by_role("dialog").get_by_label("Paste a list").fill("Cohen family, 5, 555-1111\nLevy, 2"); a.get_by_role("dialog").get_by_role("button", name="Add", exact=True).click()
+    expect(a.get_by_text("2 added")).to_be_visible(); expect(a.get_by_text("Cohen family · 5")).to_be_visible()
+    a.get_by_role("button", name="Plan", exact=True).click()
+    shabbos = a.locator("section.card").first; meal = "Friday night"
+    shabbos.get_by_role("button", name="Add guests").first.click(); a.get_by_role("dialog").get_by_role("button", name="Plan Cohen family").click()
+    a.get_by_role("dialog").get_by_role("button", name="Done").click()
+    expect(shabbos.get_by_text("5 of 12 seats")).to_be_visible(); expect(shabbos.get_by_text("Planned")).to_be_visible()
+    shabbos.get_by_role("button", name="Start inviting").click(); expect(shabbos.get_by_role("link", name="Call")).to_be_visible(); shot(a, "51-guests")
+    shabbos.get_by_text("Cohen family · 5").click(); a.get_by_role("dialog").get_by_role("button", name="Coming", exact=True).click()
+    expect(shabbos.get_by_text("Coming", exact=True)).to_be_visible()
+    ok("guests: the list pasted in, a Shabbos meal planned with its seats, inviting with a call button, and the answer kept")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()

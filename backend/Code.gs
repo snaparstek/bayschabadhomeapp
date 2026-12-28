@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '25';
+var BUILD = '26';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -57,8 +57,8 @@ var TABS = {
   'Setups': ['id', 'title en', 'title es', 'room', 'kind', 'file link', 'note en', 'note es', 'attached task ids', 'in the house manual', 'added by', 'added on'],
   'Outside lists': ['id', 'title', 'for whom', 'language', 'opening line', 'closing line', 'status', 'sent at', 'sent by', 'is template'],
   'Outside list lines': ['list id', 'order', 'heading', 'source', 'text'],
-  'Guests': ['id', 'name', 'household size', 'phone', 'email', 'notes', 'source', 'active'],
-  'Invitations': ['guest id', 'shabbos date', 'meal', 'status', 'called on', 'called by'],
+  'Guests': ['id', 'name', 'household size', 'phone', 'email', 'notes', 'source', 'active', 'food needs', 'children'],
+  'Invitations': ['guest id', 'shabbos date', 'meal', 'status', 'called on', 'called by', 'id', 'added by'],
   'Visits': ['guest id', 'date', 'meal'],
   'Dishes': ['id', 'name en', 'name es', 'course', 'meal types', 'notes', 'active'],
   'Dish ingredients': ['dish id', 'item id', 'quantity', 'unit'],
@@ -207,7 +207,16 @@ var ROUTES = {
   outLists:        { who: 'admin',  run: outLists_ },
   listSources:     { who: 'admin',  run: listSources_ },
   saveOutList:     { who: 'admin',  run: saveOutList_ },
-  removeOutList:   { who: 'admin',  run: removeOutList_ }
+  removeOutList:   { who: 'admin',  run: removeOutList_ },
+  guests:          { who: 'admin',  run: guests_ },
+  saveGuest:       { who: 'admin',  run: saveGuest_ },
+  importGuests:    { who: 'admin',  run: importGuests_ },
+  planGuest:       { who: 'admin',  run: planGuest_ },
+  inviteStatus:    { who: 'admin',  run: inviteStatus_ },
+  removeInvite:    { who: 'admin',  run: removeInvite_ },
+  startInviting:   { who: 'admin',  run: startInviting_ },
+  setSeats:        { who: 'admin',  run: setSeats_ },
+  guestHistory:    { who: 'admin',  run: guestHistory_ }
 };
 
 function doPost(e) {
@@ -3438,5 +3447,121 @@ function removeOutList_(c) {
   if (!l) return fail_('no_such_row');
   setCell_(ol.t, l.row, 'id', '');
   return outListsView_();
+}
+
+// ---------------------------------------------------------------- guests (build 26, from the plan)
+/**
+ * The guest list (pasted in once, then kept in the app), and planning Shabbos meals weeks ahead: guests are put on a meal
+ * (planned), then the meal is opened for inviting (to call), and each call is marked accepted, another week or declined.
+ * An accepted invitation whose day has passed is a visit: it gives each guest's last visit and how often they come, and
+ * what was served then comes from the menu. Invitations keep both the plan and the calls (the Guest plan and Visits tabs are not used).
+ */
+var GUEST_COLS = ['id', 'name', 'household size', 'phone', 'email', 'notes', 'source', 'active', 'food needs', 'children'];
+var INVITE_COLS = ['id', 'guest id', 'shabbos date', 'meal', 'status', 'called on', 'called by', 'added by'];
+var GUEST_MEALS = ['friday night', 'shabbos lunch'];
+var INVITE_STATUS = ['planned', 'to call', 'accepted', 'another week', 'declined'];
+function guestRows_() { return rows_('Guests', GUEST_COLS, function (x) { return x.id; }); }
+function inviteRows_() { return rows_('Invitations', INVITE_COLS, function (x) { return x.id; }); }
+function guestsView_(c, extra) {
+  var today = today_(), sat = addDays_(today, (6 - weekday_(today) + 7) % 7), weeks = [];
+  for (var i = 0; i < 6; i++) weeks.push(addDays_(sat, 7 * i));
+  var inv = inviteRows_().list, yearAgo = addDays_(today, -365);
+  var view = { ok: true, today: today, weeks: weeks, seats: Number(c.props.getProperty('GUEST_SEATS')) || 12,
+    guests: guestRows_().list.map(function (g) {
+      var visits = inv.filter(function (v) { return v['guest id'] === g.id && v.status === 'accepted' && v['shabbos date'] < today; }).map(function (v) { return v['shabbos date']; }).sort();
+      return { id: g.id, name: g.name, size: Number(g['household size']) || 1, phone: g.phone, email: g.email, notes: g.notes, food: g['food needs'], children: g.children,
+        active: g.active !== 'no', lastVisit: visits.length ? visits[visits.length - 1] : '', visits: visits.filter(function (d) { return d >= yearAgo; }).length };
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); }),
+    invites: inv.filter(function (v) { return v['shabbos date'] >= weeks[0]; }).map(function (v) { return { id: v.id, guest: v['guest id'], date: v['shabbos date'], meal: v.meal, status: v.status || 'planned' }; }) };
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function guests_(c) { return guestsView_(c); }
+function guestCells_(b) {
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!name) return { error: 'bad_name' };
+  var size = Math.round(Number(b.size || 1));
+  if (!(size >= 1 && size <= 30)) return { error: 'bad_number' };
+  var tx = function (v, n) { return plain_(String(v == null ? '' : v).replace(/\s+/g, ' ').trim(), n); };
+  return { cells: { name: plain_(name, 80), 'household size': size, phone: tx(b.phone, 40), email: tx(b.email, 80), notes: tx(b.notes, 500), 'food needs': tx(b.food, 300), children: tx(b.children, 200), active: b.active === false ? 'no' : 'yes' } };
+}
+function saveGuest_(c) {
+  var b = c.body, gr = guestRows_(), made = guestCells_(b);
+  if (made.error) return fail_(made.error);
+  if (b.id) {
+    var old = gr.list.filter(function (g) { return g.id === String(b.id); })[0];
+    if (!old) return fail_('no_such_row');
+    Object.keys(made.cells).forEach(function (k) { setCell_(gr.t, old.row, k, made.cells[k]); });
+    return guestsView_(c, { saved: old.id });
+  }
+  made.cells.id = newId_('Q', gr.list); made.cells.source = 'app';
+  appendRows_(gr.t, [made.cells]);
+  return guestsView_(c, { saved: made.cells.id });
+}
+/** The guest list pasted in: one guest a line, as "name, household size, phone, email" (only the name is needed). Names already on the list are skipped. */
+function importGuests_(c) {
+  var lines = String(c.body.text || '').split(/\r?\n/).slice(0, 500), gr = guestRows_(), known = {}, rows = [], made = [];
+  gr.list.forEach(function (g) { known[g.name.toLowerCase()] = 1; });
+  lines.forEach(function (line) {
+    var parts = line.split(/\t|,/).map(function (x) { return x.trim(); });
+    if (!parts[0] || known[parts[0].toLowerCase()]) return;
+    var g = guestCells_({ name: parts[0], size: /^\d+$/.test(parts[1] || '') ? parts[1] : 1, phone: parts[2] || '', email: parts[3] || '' });
+    if (g.error) return;
+    var id = newId_('Q', gr.list.concat(made)); made.push({ id: id });
+    g.cells.id = id; g.cells.source = 'imported';
+    known[parts[0].toLowerCase()] = 1;
+    rows.push(g.cells);
+  });
+  appendRows_(gr.t, rows);
+  return guestsView_(c, { imported: rows.length });
+}
+/** Puts a guest on a Shabbos meal, as planned. */
+function planGuest_(c) {
+  var b = c.body, date = String(b.date || ''), meal = String(b.meal || '');
+  if (!isIso_(date) || weekday_(date) !== 6 || date < today_()) return fail_('bad_date');
+  if (GUEST_MEALS.indexOf(meal) < 0) return fail_('bad_meal');
+  var g = guestRows_().list.filter(function (x) { return x.id === String(b.guest || ''); })[0];
+  if (!g) return fail_('no_such_row');
+  var ir = inviteRows_();
+  if (ir.list.some(function (v) { return v['guest id'] === g.id && v['shabbos date'] === date && v.meal === meal; })) return guestsView_(c, { already: true });
+  appendRows_(ir.t, [{ id: newId_('J', ir.list), 'guest id': g.id, 'shabbos date': date, meal: meal, status: 'planned', 'added by': c.me.id }]);
+  return guestsView_(c);
+}
+function inviteStatus_(c) {
+  var b = c.body, ir = inviteRows_(), v = ir.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!v) return fail_('no_such_row');
+  if (INVITE_STATUS.indexOf(b.status) < 0) return fail_('bad_choice');
+  setCell_(ir.t, v.row, 'status', b.status);
+  if (b.status !== 'planned' && b.status !== 'to call') { setCell_(ir.t, v.row, 'called on', today_()); setCell_(ir.t, v.row, 'called by', c.me.id); }
+  return guestsView_(c);
+}
+function removeInvite_(c) {
+  var ir = inviteRows_(), v = ir.list.filter(function (x) { return x.id === String(c.body.id || ''); })[0];
+  if (!v) return fail_('no_such_row');
+  setCell_(ir.t, v.row, 'id', '');
+  return guestsView_(c);
+}
+/** Opens a meal for inviting: everyone planned for it is now to call. */
+function startInviting_(c) {
+  var b = c.body, ir = inviteRows_();
+  ir.list.forEach(function (v) { if (v['shabbos date'] === String(b.date || '') && v.meal === String(b.meal || '') && (v.status || 'planned') === 'planned') setCell_(ir.t, v.row, 'status', 'to call'); });
+  return guestsView_(c);
+}
+function setSeats_(c) {
+  var n = Math.round(Number(c.body.seats));
+  if (!(n >= 1 && n <= 100)) return fail_('bad_number');
+  c.props.setProperty('GUEST_SEATS', String(n));
+  return guestsView_(c);
+}
+/** A guest's visits, newest first, with what was served at that meal (from the menu). */
+function guestHistory_(c) {
+  var id = String(c.body.id || ''), today = today_(), dishes = {}, menu = menus_().list;
+  dishes_().list.forEach(function (d) { dishes[d.id] = d.name; });
+  var visits = inviteRows_().list.filter(function (v) { return v['guest id'] === id && v.status === 'accepted' && v['shabbos date'] < today; })
+    .sort(function (a, b) { return a['shabbos date'] < b['shabbos date'] ? 1 : -1; }).slice(0, 20).map(function (v) {
+      var day = v.meal === 'friday night' ? addDays_(v['shabbos date'], -1) : v['shabbos date'];
+      return { date: v['shabbos date'], meal: v.meal, dishes: menu.filter(function (m) { return m.date === day && m.meal === v.meal && dishes[m.dish]; }).map(function (m) { return dishes[m.dish]; }) };
+    });
+  return { ok: true, id: id, visits: visits };
 }
 

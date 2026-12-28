@@ -313,3 +313,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .card.plain-card-btn { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .btn.back { align-self: flex-start; }
 .setup-photo { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: 16px; background: var(--chip); margin: 6px 0; }
+
+/* guests (build 39): Bays Chabad leans blue */
+body.blue { background: linear-gradient(180deg, #FFFFFF 0%, #F6F9FD 100%) fixed; }
+body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.more-tile.blue { border-color: #CFDDED; color: #1C2F47; background: linear-gradient(180deg, #FFFFFF, #F6F9FD); }
+.chip.over { background: var(--tag); color: var(--tag-ink); }

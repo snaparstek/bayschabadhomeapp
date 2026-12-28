@@ -627,6 +627,129 @@
     ];
   }
 
+  // ---- guests (admins; build 39, from the plan): Bays Chabad, in blue
+  var GUEST_MEALS = ["friday night", "shabbos lunch"];
+  var INVITE_STATUS = ["planned", "to call", "accepted", "another week", "declined"];
+  function loadGuests() { return api("guests", {}).then(function (j) { if (j.ok) { S.guests = j; render(); } }).catch(function () {}); }
+  function guestDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, data).then(function (j) {
+      S.busy = false;
+      if (j.ok && j.guests) S.guests = j;
+      if (after) after(j); else if (!j.ok) S.note = errorText(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  function guestOf(id) { var l = (S.guests && S.guests.guests) || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function sinceText(d) { return d ? t("last_came", { d: niceDate(d, { month: "short", day: "numeric", year: "numeric" }) }) : t("not_yet_came"); }
+  function guestsScreen() {
+    var v = S.guests, tab = S.guestTab || "plan";
+    function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.guestTab = id; S.note = ""; render(); } }); }
+    return [
+      header(t("area_Bays Chabad"), t("guests")),
+      el("main", { class: "main with-nav blue" },
+        tab === "list" ? el("div", { class: "btn-row span" },
+          el("button", { class: "btn", type: "button", disabled: !v, text: t("paste_list"), click: function () { S.note = ""; S.form = { text: "" }; S.sheet = { kind: "guestimport" }; render(); } }),
+          el("button", { class: "btn main-action", type: "button", disabled: !v, text: t("add_guest"), click: function () { openGuest(null); } })) : null,
+        el("div", { class: "seg span" }, seg("plan", t("plan_shabbos")), seg("list", t("guest_list"))),
+        S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
+        v ? (tab === "list" ? guestList(v) : guestPlan(v)) : null)
+    ];
+  }
+  function guestPlan(v) {
+    return v.weeks.map(function (sat) {
+      return el("section", { class: "card blue" }, el("h2", { text: withHeb(t("shabbos_of", { d: niceDate(sat, { month: "short", day: "numeric" }) }), sat) }),
+        GUEST_MEALS.map(function (meal) {
+          var mine = v.invites.filter(function (i) { return i.date === sat && i.meal === meal; });
+          var seats = mine.filter(function (i) { return i.status !== "declined" && i.status !== "another week"; }).reduce(function (n, i) { var g = guestOf(i.guest); return n + (g ? g.size : 1); }, 0);
+          var planned = mine.some(function (i) { return i.status === "planned"; });
+          return [el("div", { class: "card-top" }, el("div", { class: "room", text: mealName(meal) }), el("span", { class: "chip" + (seats > v.seats ? " over" : ""), text: t("seats_n", { n: seats, m: v.seats }) })),
+            mine.map(function (i) {
+              var g = guestOf(i.guest) || { name: "?", size: 1 };
+              return el("div", { class: "row wrap" },
+                el("button", { class: "grow plain-text", type: "button", click: function () { S.note = ""; S.sheet = { kind: "invite", invite: i }; render(); } },
+                  el("div", { class: "title", text: g.name + (g.size > 1 ? " · " + g.size : "") }), el("div", { class: "small quiet", text: t("st_" + slug(i.status)) })),
+                i.status === "to call" && g.phone ? el("a", { class: "btn small-btn", href: "tel:" + g.phone.replace(/[^0-9+]/g, ""), text: t("call") }) : null);
+            }),
+            el("div", { class: "btn-row" },
+              el("button", { class: "btn small-btn", type: "button", text: t("add_guests"), click: function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "guestpick", date: sat, meal: meal }; render(); } }),
+              planned ? el("button", { class: "btn small-btn main-action", type: "button", disabled: S.busy, text: t("start_inviting"), click: function () { guestDo("startInviting", { date: sat, meal: meal }); } }) : null)];
+        }));
+    }).concat([el("div", { class: "inline-add span" },
+      el("label", { for: "seats-in", text: t("seats_at_table") }),
+      el("input", { id: "seats-in", type: "number", inputmode: "numeric", min: "1", max: "100", value: String(v.seats), change: function (e) { guestDo("setSeats", { seats: e.target.value }); } }))]);
+  }
+  function guestList(v) {
+    var q = (S.guestQ || "").toLowerCase();
+    var list = v.guests.filter(function (g) { return !q || g.name.toLowerCase().indexOf(q) > -1; });
+    return [el("input", { id: "guest-q", class: "span", type: "text", maxlength: "60", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: S.guestQ || "", input: function (e) { S.guestQ = e.target.value; render(); } }),
+      list.length ? el("section", { class: "card blue span" }, list.map(function (g) {
+        return el("button", { class: "row plain" + (g.active ? "" : " quiet"), type: "button", click: function () { openGuest(g); } },
+          el("div", { class: "grow" }, el("div", { class: "title", text: g.name + (g.size > 1 ? " · " + g.size : "") }), el("div", { class: "small quiet", text: [sinceText(g.lastVisit), g.food].filter(String).join(" · ") })));
+      })) : null];
+  }
+  function openGuest(g) {
+    S.note = ""; S.history = null;
+    S.form = g ? { id: g.id, name: g.name, size: String(g.size), phone: g.phone, email: g.email, food: g.food, children: g.children, notes: g.notes, active: g.active }
+      : { id: "", name: "", size: "1", phone: "", email: "", food: "", children: "", notes: "", active: true };
+    S.sheet = { kind: "guest" }; render();
+    if (g) api("guestHistory", { id: g.id }).then(function (j) { if (j.ok && S.form.id === j.id) { S.history = j.visits; render(); } }).catch(function () {});
+  }
+  function guestPopups(sh) {
+    if (sh.kind === "guest") {
+      var gf = S.form, input = function (key, label, type, max) {
+        return [el("label", { for: "g-" + key, text: label }), el("input", { id: "g-" + key, type: type || "text", maxlength: String(max || 120), autocomplete: "off", value: gf[key] || "", input: function (e) { gf[key] = e.target.value; } })];
+      };
+      return [el("h2", { text: gf.id ? gf.name : t("add_guest") }),
+        input("name", t("name"), "text", 80), input("size", t("household_size"), "number", 2), input("phone", t("f_phone"), "tel", 40), input("email", t("f_email"), "email", 80),
+        input("food", t("food_needs"), "text", 300), input("children", t("f_children"), "text", 200), input("notes", t("f_notes"), "text", 500),
+        gf.id ? pills([[true, t("on")], [false, t("switched_off")]], gf.active, function (x) { gf.active = x; render(); }) : null,
+        S.history && S.history.length ? [el("div", { class: "room", text: t("visits") }), S.history.map(function (h) {
+          return el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { class: "title", text: niceDate(h.date, { month: "short", day: "numeric", year: "numeric" }) + " · " + mealName(h.meal) }),
+            h.dishes.length ? el("div", { class: "small quiet", text: t("served", { dishes: h.dishes.join(", ") }) }) : null));
+        })] : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" }, el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            guestDo("saveGuest", gf, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "guestimport") {
+      return [el("h2", { text: t("paste_list") }),
+        el("textarea", { id: "guest-paste", rows: "10", "aria-label": t("paste_list"), placeholder: t("paste_hint"), value: S.form.text, input: function (e) { S.form.text = e.target.value; } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" }, el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("add"), click: function () {
+            guestDo("importGuests", { text: S.form.text }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; S.note = t("n_added", { n: j.imported }); } else S.note = errorText(j); });
+          } }))];
+    }
+    if (sh.kind === "guestpick") {
+      var v = S.guests, q = (S.form.q || "").toLowerCase();
+      var taken = v.invites.filter(function (i) { return i.date === sh.date && i.meal === sh.meal; }).map(function (i) { return i.guest; });
+      var again = v.invites.filter(function (i) { return i.status === "another week"; }).map(function (i) { return i.guest; });
+      var list = v.guests.filter(function (g) { return g.active && taken.indexOf(g.id) < 0 && (!q || g.name.toLowerCase().indexOf(q) > -1); })
+        .sort(function (a, b) { var x = again.indexOf(a.id) > -1, y = again.indexOf(b.id) > -1; return x !== y ? (x ? -1 : 1) : (a.lastVisit || "") < (b.lastVisit || "") ? -1 : (a.lastVisit || "") > (b.lastVisit || "") ? 1 : a.name.localeCompare(b.name); });
+      return [el("h2", { text: mealName(sh.meal) + " · " + niceDate(sh.date, { month: "short", day: "numeric" }) }),
+        el("input", { id: "pick-q", type: "text", maxlength: "60", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: S.form.q || "", input: function (e) { S.form.q = e.target.value; render(); } }),
+        el("div", { class: "room", text: t("not_lately") }),
+        list.slice(0, 30).map(function (g) {
+          return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("plan_guest", { name: g.name }), click: function () { guestDo("planGuest", { guest: g.id, date: sh.date, meal: sh.meal }); } },
+            el("div", { class: "grow" }, el("div", { class: "title", text: g.name + (g.size > 1 ? " · " + g.size : "") }), el("div", { class: "small quiet", text: (again.indexOf(g.id) > -1 ? t("st_another_week") + " · " : "") + sinceText(g.lastVisit) })), icon(ICONS.plus, 20));
+        }),
+        el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })];
+    }
+    if (sh.kind === "invite") {
+      var i = sh.invite, g = guestOf(i.guest) || { name: "?" };
+      return [el("h2", { text: g.name }), el("div", { class: "small quiet", text: mealName(i.meal) + " · " + niceDate(i.date, { month: "short", day: "numeric" }) }),
+        g.food ? el("div", { class: "tag", text: g.food }) : null,
+        pills(INVITE_STATUS.map(function (x) { return [x, t("st_" + slug(x))]; }), i.status, function (x) { guestDo("inviteStatus", { id: i.id, status: x }, function (j) { if (j.ok) S.sheet = null; }); }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("remove"), click: function () { guestDo("removeInvite", { id: i.id }, function (j) { if (j.ok) S.sheet = null; }); } }),
+          el("button", { class: "btn main-action", type: "button", text: t("close"), click: closeSheet }))];
+    }
+    return null;
+  }
+
   // ---- trips, events, setups and lists for others (admins; build 38, from the plan)
   var PLAN_KINDS = { trips: "trips", events: "events", setups: "setups", lists: "outLists" };
   function loadPlan(kind) {
@@ -980,7 +1103,7 @@
       return el("button", { class: "more-tile " + cls, type: "button", click: function () { goTab(id); } }, icon(d, 26), el("span", { text: label }));
     }
     return [header(t("app"), t("more")), el("main", { class: "main with-nav" },
-      el("div", { class: "more-grid span" }, tile("children", t("children"), "kids-tile", ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]), tile("family", t("family_lists"), "", ICONS.tasks), tile("people", t("people"), "", ICONS.people)))];
+      el("div", { class: "more-grid span" }, tile("children", t("children"), "kids-tile", ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]), tile("family", t("family_lists"), "", ICONS.tasks), tile("guests", t("guests"), "blue", ICONS.people), tile("people", t("people"), "", ICONS.people)))];
   }
   function kidsScreen() {
     var v = S.kids, tab = S.kidsTab || "stars";
@@ -1836,13 +1959,14 @@
     if (id === "kitchen") loadKitchen();
     if (id === "children") loadKids();
     if (id === "family") loadFamily();
+    if (id === "guests") loadGuests();
     render();
   }
   // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
   function topbar() {
     var admin = S.me.role === "admin";
     function item(id, label) {
-      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family"));
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family" || S.tab === "guests"));
       return el("button", { type: "button", "aria-current": here ? "page" : false, text: label, click: function () { goTab(id); } });
     }
     return el("div", { class: "topbar" },
@@ -1852,7 +1976,7 @@
   }
   function nav() {
     function item(id, label, d) {
-      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family"));
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children" || S.tab === "family" || S.tab === "guests"));
       return el("button", { type: "button", "aria-current": here ? "page" : false, click: function () { goTab(id); } }, icon(d), el("span", { text: label }));
     }
     return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("kitchen", t("kitchen"), ICONS.kitchen), item("shop", t("shopping"), ICONS.shop), item("more", t("more"), ICONS.more)));
@@ -2072,6 +2196,7 @@
           } }))
       ];
     }
+    if (["guest", "guestimport", "guestpick", "invite"].indexOf(sh.kind) > -1) return guestPopups(sh);
     if (sh.kind === "trip") {
       var tf = S.form, tv = S.plan;
       var whoBox = el("div", { class: "pills" });
@@ -2901,7 +3026,7 @@
     else if (S.screen === "board") parts = boardScreen();
     else {
       var admin = S.me.role === "admin";
-      parts = [topbar()].concat(admin && S.tab === "more" ? moreScreen() : admin && S.tab === "children" ? kidsScreen() : admin && S.tab === "family" ? familyScreen() : admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
+      parts = [topbar()].concat(admin && S.tab === "more" ? moreScreen() : admin && S.tab === "children" ? kidsScreen() : admin && S.tab === "family" ? familyScreen() : admin && S.tab === "guests" ? guestsScreen() : admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
       if (admin) parts = parts.concat([nav()], recParts());
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));
@@ -2909,6 +3034,7 @@
     var kidsLook = S.screen === "board" || (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "children");
     document.body.classList.toggle("kids-mode", kidsLook && !(S.screen === "board" && S.board && S.board.kind === "tv"));
     root.classList.toggle("full", S.screen === "board");
+    document.body.classList.toggle("blue", S.screen === "home" && !!S.me && S.me.role === "admin" && S.tab === "guests");
     drawing = true;
     root.textContent = "";
     addKid(root, parts);
