@@ -36,7 +36,7 @@ http.createServer((req, res) => {   // the screens
   if (file === '/fonts.css') {
     const face = (fam, pkg, ws) => ws.map((w) => `@font-face{font-family:'${fam}';font-weight:${w};src:url('/fontfiles/${pkg}/files/${pkg}-latin-${w}-normal.woff2') format('woff2')}`).join('\n');
     res.setHeader('Content-Type', 'text/css');
-    return res.end(face('Lora', 'lora', [500, 600, 700]) + '\n' + face('Nunito', 'nunito', [400, 600, 700, 800]) +
+    return res.end(face('Lora', 'lora', [500, 600, 700]) + '\n' + face('Nunito', 'nunito', [400, 600, 700, 800]) + '\n' + face('Fredoka', 'fredoka', [500, 600, 700]) +
       "\n@font-face{font-family:'Lora';font-style:italic;font-weight:500;src:url('/fontfiles/lora/files/lora-latin-500-italic.woff2') format('woff2')}");
   }
   const full = path.join(DOCS, path.normalize(file).replace(/^(\.\.[\/\\])+/, ''));

@@ -21,13 +21,18 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '22';
+var BUILD = '23';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
   'Settings': ['key', 'value'],
   'Members': ['id', 'name', 'email', 'role', 'language', 'message channel', 'phone', 'calendar id', 'daily capacity minutes', 'days off', 'active'],
-  'People': ['id', 'name', 'is a member', 'notes'],
+  'People': ['id', 'name', 'is a member', 'notes', 'child', 'color', 'photo', 'order'],
+  'Program items': ['id', 'title en', 'title es', 'part', 'children', 'how often', 'time of day', 'points', 'icon', 'order', 'active'],
+  'Program weeks': ['week start', 'learning focus', 'note'],
+  'Stars': ['id', 'child', 'item id', 'date', 'week', 'given by', 'given at', 'points'],
+  'Prizes': ['id', 'name', 'points to reach', 'icon', 'children', 'active'],
+  'Prizes earned': ['id', 'child', 'prize id', 'reached on', 'given on', 'given by'],
   'Rooms': ['id', 'name en', 'name es', 'order', 'floor'],
   'Tasks': ['id', 'title en', 'title es', 'area', 'category', 'room', 'about', 'type', 'frequency', 'anchor type', 'anchor value', 'lead days', 'pinned count', 'weight', 'default owner', 'parent task', 'deadline', 'urgency', 'active', 'created by', 'created on', 'notes'],
   'Schedule': ['id', 'task id', 'date', 'week', 'owner', 'original owner', 'sent by', 'send mode', 'status', 'done at', 'done by', 'carried from', 'not-done decision', 'decided by', 'decided at'],
@@ -155,7 +160,22 @@ var ROUTES = {
   saveTemplate:   { who: 'admin', run: saveTemplate_ },
   useTemplate:    { who: 'admin', run: useTemplate_ },
   removeTemplate: { who: 'admin', run: removeTemplate_ },
-  setStaple:      { who: 'admin', run: setStaple_ }
+  setStaple:      { who: 'admin', run: setStaple_ },
+  kids:            { who: 'admin',  run: kids_ },
+  giveStar:        { who: 'admin',  run: giveStar_ },
+  takeStar:        { who: 'admin',  run: takeStar_ },
+  saveProgramItem: { who: 'admin',  run: saveProgramItem_ },
+  moveProgramItem: { who: 'admin',  run: moveProgramItem_ },
+  swapChores:      { who: 'admin',  run: swapChores_ },
+  savePrize:       { who: 'admin',  run: savePrize_ },
+  givePrize:       { who: 'admin',  run: givePrize_ },
+  setFocus:        { who: 'admin',  run: setFocus_ },
+  saveChild:       { who: 'admin',  run: saveChild_ },
+  addChild:        { who: 'admin',  run: addChild_ },
+  makeDeviceLink:  { who: 'admin',  run: makeDeviceLink_ },
+  stopDeviceLink:  { who: 'admin',  run: stopDeviceLink_ },
+  setWelcome:      { who: 'admin',  run: setWelcome_ },
+  board:           { who: 'public', run: board_ }
 };
 
 function doPost(e) {
@@ -2509,3 +2529,331 @@ function saveStore_(c) {
   }
   return shopView_();
 }
+
+// ---------------------------------------------------------------- children (build 23, from the plan)
+/**
+ * The children's program: items in four parts (chinuch, manners, hygiene, chores), each for some children, daily, weekly or once,
+ * at a time of day, worth points. Only parents give stars. Points add up for good (they are never spent) and prizes are reached
+ * at a running total. The kids' board and the TV display open from a link set up once on that device, with no sign-in, and
+ * can only look. Chores are Program items in the part "chores", each for one child (Claude's choice; the plan put them in Tasks).
+ */
+var PARTS = ['chinuch', 'manners', 'hygiene', 'chores'];
+var HOW_OFTEN = ['daily', 'weekly', 'once'];
+var TIMES_OF_DAY = ['morning', 'after school', 'bedtime', 'any'];
+var DEVICE_KINDS = ['board', 'tv'];
+function children_() {
+  var t = table_('People', ['id', 'name', 'child', 'color', 'photo', 'order']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id || cellText_(v[t.col.child]).toLowerCase() !== 'yes') continue;
+    list.push({ row: r + 1, id: id, name: cellText_(v[t.col.name]), color: cellText_(v[t.col.color]), photo: String(v[t.col.photo] || ''), order: Number(v[t.col.order]) || 99 });
+  }
+  list.sort(function (a, b) { return a.order - b.order; });
+  return { t: t, list: list };
+}
+function program_() {
+  var t = table_('Program items', ['id', 'title en', 'title es', 'part', 'children', 'how often', 'time of day', 'points', 'icon', 'order', 'active']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (!id) continue;
+    list.push({ row: r + 1, id: id, title: cellText_(v[t.col['title en']]), titleEs: cellText_(v[t.col['title es']]), part: cellText_(v[t.col.part]).toLowerCase(),
+      children: listCell_(v[t.col.children]), often: cellText_(v[t.col['how often']]).toLowerCase() || 'daily', time: cellText_(v[t.col['time of day']]).toLowerCase() || 'any',
+      points: Math.max(1, Math.min(10, Number(v[t.col.points]) || 1)), icon: cellText_(v[t.col.icon]), order: Number(v[t.col.order]) || 0,
+      active: cellText_(v[t.col.active]).toLowerCase() !== 'no' });
+  }
+  list.sort(function (a, b) { return a.order - b.order; });
+  return { t: t, list: list };
+}
+function stars_() {
+  var t = table_('Stars', ['id', 'child', 'item id', 'date', 'week', 'given by', 'given at', 'points']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (id) list.push({ row: r + 1, id: id, child: String(v[t.col.child] || '').trim(), item: String(v[t.col['item id']] || '').trim(), date: cellDate_(v[t.col.date]), points: Number(v[t.col.points]) || 0 });
+  }
+  return { t: t, list: list };
+}
+function prizes_() {
+  var t = table_('Prizes', ['id', 'name', 'points to reach', 'icon', 'children', 'active']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (id) list.push({ row: r + 1, id: id, name: cellText_(v[t.col.name]), points: Number(v[t.col['points to reach']]) || 0, icon: cellText_(v[t.col.icon]),
+      children: listCell_(v[t.col.children]), active: cellText_(v[t.col.active]).toLowerCase() !== 'no' });
+  }
+  list.sort(function (a, b) { return a.points - b.points; });
+  return { t: t, list: list };
+}
+function prizesGiven_() {
+  var t = table_('Prizes earned', ['id', 'child', 'prize id', 'reached on', 'given on', 'given by']);
+  var list = [];
+  for (var r = 1; r < t.values.length; r++) {
+    var v = t.values[r], id = String(v[t.col.id] || '').trim();
+    if (id) list.push({ row: r + 1, id: id, child: String(v[t.col.child] || '').trim(), prize: String(v[t.col['prize id']] || '').trim(), givenOn: cellDate_(v[t.col['given on']]) });
+  }
+  return { t: t, list: list };
+}
+function weekFocus_(week) {
+  var t = table_('Program weeks', ['week start', 'learning focus', 'note']);
+  for (var r = 1; r < t.values.length; r++) if (cellDate_(t.values[r][t.col['week start']]) === week) return { t: t, row: r + 1, focus: cellText_(t.values[r][t.col['learning focus']]) };
+  return { t: t, row: 0, focus: '' };
+}
+function forChild_(item, childId) { return item.children.indexOf('all') > -1 || item.children.indexOf(childId) > -1; }
+/** Whether a child has the star for an item that day: daily items count the day, weekly items the week, once items ever. */
+function starFor_(stars, item, childId, date) {
+  var wk = weekStart_(date);
+  return stars.filter(function (s) {
+    if (s.child !== childId || s.item !== item.id) return false;
+    if (item.often === 'weekly') return weekStart_(s.date) === wk;
+    if (item.often === 'once') return s.date <= date;
+    return s.date === date;
+  })[0] || null;
+}
+/** Each child's list for one day, with their stars, and how far each is from the next prize. Shared by the parents, the board and the TV. */
+function kidsDay_(date) {
+  var kids = children_().list, items = program_().list.filter(function (x) { return x.active && PARTS.indexOf(x.part) > -1; });
+  var stars = stars_().list, prizes = prizes_().list.filter(function (p) { return p.active; }), given = prizesGiven_().list;
+  var wk = weekStart_(date);
+  return {
+    date: date, off: dayOff_(date), focus: weekFocus_(wk).focus,
+    children: kids.map(function (k) {
+      var mine = stars.filter(function (s) { return s.child === k.id; });
+      var total = mine.reduce(function (n, s) { return n + s.points; }, 0);
+      var week = mine.filter(function (s) { return weekStart_(s.date) === wk; });
+      var list = items.filter(function (x) { return forChild_(x, k.id); }).map(function (x) {
+        var s = starFor_(stars, x, k.id, date);
+        if (x.often === 'once' && s && s.date < date) return null;                      // a milestone reached before leaves the list
+        return { id: x.id, title: x.title, titleEs: x.titleEs, part: x.part, time: x.time, often: x.often, points: x.points, icon: x.icon, done: !!s };
+      }).filter(Boolean);
+      var mineP = prizes.filter(function (p) { return p.children.indexOf('all') > -1 || p.children.indexOf(k.id) > -1; });
+      var next = mineP.filter(function (p) { return p.points > total; })[0] || null;
+      return { id: k.id, name: k.name, color: k.color, photo: k.photo, items: list,
+        week: { stars: week.length, points: week.reduce(function (n, s) { return n + s.points; }, 0) }, total: total,
+        next: next ? { name: next.name, icon: next.icon, points: next.points, left: next.points - total } : null,
+        reached: mineP.filter(function (p) { return p.points <= total; }).map(function (p) {
+          return { id: p.id, name: p.name, icon: p.icon, given: given.some(function (g) { return g.child === k.id && g.prize === p.id && g.givenOn; }) };
+        }) };
+    })
+  };
+}
+
+/** For parents: one day's lists (today or up to two weeks back), the program, the prizes, the week's focus and the links. */
+function kidsView_(c, date, extra) {
+  var today = today_(), day = isIso_(String(date || '')) && date <= today && date >= addDays_(today, -14) ? String(date) : today;
+  var view = kidsDay_(day);
+  view.ok = true; view.today = today; view.todayOff = dayOff_(today); view.hour = Number(Utilities.formatDate(new Date(now_()), TZ, 'HH'));
+  view.program = program_().list.map(function (x) {
+    return { id: x.id, title: x.title, titleEs: x.titleEs, part: x.part, children: x.children, often: x.often, time: x.time, points: x.points, icon: x.icon, active: x.active };
+  });
+  view.prizes = prizes_().list.map(function (p) { return { id: p.id, name: p.name, points: p.points, icon: p.icon, children: p.children, active: p.active }; });
+  var devices = devices_(c.props);
+  view.links = { board: devices.some(function (d) { return d.kind === 'board'; }), tv: devices.some(function (d) { return d.kind === 'tv'; }) };
+  view.welcome = c.props.getProperty('TV_WELCOME') || '';
+  if (extra) Object.keys(extra).forEach(function (k) { view[k] = extra[k]; });
+  return view;
+}
+function kids_(c) { return kidsView_(c, c.body.date); }
+
+function starArgs_(c) {
+  var b = c.body, today = today_(), date = String(b.date || '');
+  if (!isIso_(date) || date > today || date < addDays_(today, -14)) return { error: 'bad_date' };
+  var kid = children_().list.filter(function (k) { return k.id === String(b.child || ''); })[0];
+  if (!kid) return { error: 'no_such_child' };
+  var item = program_().list.filter(function (x) { return x.id === String(b.item || '') && x.active; })[0];
+  if (!item || !forChild_(item, kid.id)) return { error: 'no_such_item' };
+  return { date: date, kid: kid, item: item };
+}
+/** A parent gives a star; nothing is given while it is Shabbos or Yom Tov, but a day that was can be filled in afterwards. */
+function giveStar_(c) {
+  var a = starArgs_(c);
+  if (a.error) return fail_(a.error);
+  if (dayOff_(today_())) return fail_('rest_day');
+  var st = stars_();
+  if (!starFor_(st.list, a.item, a.kid.id, a.date)) {
+    appendRows_(st.t, [{ id: newId_('S', st.list), child: a.kid.id, 'item id': a.item.id, date: a.date, week: weekStart_(a.date), 'given by': c.me.id, 'given at': stamp_(), points: a.item.points }]);
+  }
+  return kidsView_(c, c.body.date);
+}
+function takeStar_(c) {
+  var a = starArgs_(c);
+  if (a.error) return fail_(a.error);
+  var st = stars_(), s = starFor_(st.list, a.item, a.kid.id, a.date);
+  if (s) setCell_(st.t, s.row, 'id', '');
+  return kidsView_(c, c.body.date);
+}
+
+/** A program item or a chore. A chore is for one child; moving it to another child changes whose it is. */
+function saveProgramItem_(c) {
+  var b = c.body, pg = program_(), kids = children_().list.map(function (k) { return k.id; });
+  var title = String(b.title == null ? '' : b.title).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return fail_('bad_title');
+  var old = null;
+  if (b.id) { old = pg.list.filter(function (x) { return x.id === String(b.id); })[0]; if (!old) return fail_('no_such_item'); }
+  var part = String(b.part || (old ? old.part : ''));
+  if (PARTS.indexOf(part) < 0) return fail_('bad_part');
+  var who = Array.isArray(b.children) ? b.children.map(String) : (old ? old.children : []);
+  if (!who.length || who.some(function (x) { return x !== 'all' && kids.indexOf(x) < 0; })) return fail_('bad_children');
+  if (part === 'chores' && (who.length !== 1 || who[0] === 'all')) return fail_('one_child');
+  var often = String(b.often || (old ? old.often : 'daily')), time = String(b.time || (old ? old.time : 'any'));
+  if (HOW_OFTEN.indexOf(often) < 0) return fail_('bad_frequency');
+  if (TIMES_OF_DAY.indexOf(time) < 0) return fail_('bad_time');
+  var points = Number(b.points == null ? (old ? old.points : 1) : b.points);
+  if (!(points >= 1 && points <= 10) || Math.round(points) !== points) return fail_('bad_points');
+  var fields = { 'title en': plain_(title, 80), 'title es': plain_(String(b.titleEs == null ? (old ? old.titleEs : '') : b.titleEs).replace(/\s+/g, ' ').trim(), 80),
+    part: part, children: who.join(' | '), 'how often': often, 'time of day': time, points: points,
+    icon: plain_(String(b.icon == null ? (old ? old.icon : '') : b.icon).slice(0, 8), 8), active: b.active === false ? 'no' : 'yes' };
+  var id;
+  if (old) {
+    id = old.id;
+    Object.keys(fields).forEach(function (k) { setCell_(pg.t, old.row, k, fields[k]); });
+  } else {
+    id = newId_('G', pg.list);
+    fields.id = id;
+    fields.order = pg.list.reduce(function (n, x) { return Math.max(n, x.order); }, 0) + 1;
+    appendRows_(pg.t, [fields]);
+  }
+  return kidsView_(c, b.date, { saved: id });
+}
+/** Moves an item up or down among its part (a chore among that child's chores). */
+function moveProgramItem_(c) {
+  var b = c.body, pg = program_(), x = pg.list.filter(function (i) { return i.id === String(b.id || ''); })[0];
+  if (!x) return fail_('no_such_item');
+  var peers = pg.list.filter(function (i) { return i.active && i.part === x.part && (x.part !== 'chores' || i.children[0] === x.children[0]); });
+  var at = peers.indexOf(x), other = peers[at + (b.dir === -1 ? -1 : 1)];
+  if (other) {
+    var a = x.order, o = other.order === a ? a + (b.dir === -1 ? -1 : 1) : other.order;
+    setCell_(pg.t, x.row, 'order', o);
+    setCell_(pg.t, other.row, 'order', a);
+  }
+  return kidsView_(c, b.date);
+}
+/** Two children's chores change places: each goes to the other child. */
+function swapChores_(c) {
+  var b = c.body, pg = program_();
+  var x = pg.list.filter(function (i) { return i.id === String(b.id || '') && i.part === 'chores'; })[0];
+  var y = pg.list.filter(function (i) { return i.id === String(b.with || '') && i.part === 'chores'; })[0];
+  if (!x || !y || x === y) return fail_('no_such_item');
+  setCell_(pg.t, x.row, 'children', y.children.join(' | '));
+  setCell_(pg.t, y.row, 'children', x.children.join(' | '));
+  return kidsView_(c, b.date);
+}
+function savePrize_(c) {
+  var b = c.body, pz = prizes_(), kids = children_().list.map(function (k) { return k.id; });
+  var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!name) return fail_('bad_name');
+  var points = Number(b.points);
+  if (!(points >= 1 && points <= 100000) || Math.round(points) !== points) return fail_('bad_points');
+  var who = Array.isArray(b.children) && b.children.length ? b.children.map(String) : ['all'];
+  if (who.some(function (x) { return x !== 'all' && kids.indexOf(x) < 0; })) return fail_('bad_children');
+  var fields = { name: plain_(name, 60), 'points to reach': points, icon: plain_(String(b.icon || '').slice(0, 8), 8), children: who.join(' | '), active: b.active === false ? 'no' : 'yes' };
+  if (b.id) {
+    var old = pz.list.filter(function (p) { return p.id === String(b.id); })[0];
+    if (!old) return fail_('no_such_prize');
+    Object.keys(fields).forEach(function (k) { setCell_(pz.t, old.row, k, fields[k]); });
+  } else {
+    fields.id = newId_('Z', pz.list);
+    appendRows_(pz.t, [fields]);
+  }
+  return kidsView_(c, b.date);
+}
+/** A parent marks a reached prize as given (or not yet). */
+function givePrize_(c) {
+  var b = c.body, kid = String(b.child || ''), view = kidsDay_(today_());
+  var k = view.children.filter(function (x) { return x.id === kid; })[0];
+  var p = k && k.reached.filter(function (x) { return x.id === String(b.prize || ''); })[0];
+  if (!p) return fail_('no_such_prize');
+  var pg = prizesGiven_(), row = pg.list.filter(function (g) { return g.child === kid && g.prize === p.id; })[0];
+  if (b.given === false) { if (row) setCell_(pg.t, row.row, 'id', ''); }
+  else if (!row) appendRows_(pg.t, [{ id: newId_('Y', pg.list), child: kid, 'prize id': p.id, 'reached on': today_(), 'given on': today_(), 'given by': c.me.id }]);
+  return kidsView_(c, b.date);
+}
+function setFocus_(c) {
+  var b = c.body, wk = weekStart_(isIso_(String(b.week || '')) ? String(b.week) : today_()), f = weekFocus_(wk);
+  var text = plain_(String(b.focus == null ? '' : b.focus).replace(/\s+/g, ' ').trim(), 120);
+  if (f.row) setCell_(f.t, f.row, 'learning focus', text);
+  else appendRows_(f.t, [{ 'week start': wk, 'learning focus': text }]);
+  return kidsView_(c, b.date);
+}
+/** A child is added by name; the program, the board and the TV show them from then on. */
+function addChild_(c) {
+  var b = c.body, ch = children_(), name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!name) return fail_('bad_name');
+  if (ch.list.some(function (k) { return k.name.toLowerCase() === name.toLowerCase(); })) return fail_('child_exists');
+  var color = /^#[0-9A-Fa-f]{6}$/.test(String(b.color || '')) ? String(b.color) : '#7A5BC7';
+  appendRows_(ch.t, [{ id: newId_('P', ch.list), name: plain_(name, 40), child: 'yes', color: color, order: ch.list.reduce(function (n, k) { return Math.max(n, k.order === 99 ? 0 : k.order); }, 0) + 1 }]);
+  return kidsView_(c, b.date);
+}
+/** A child's name, color and photo (a small picture, kept in the Sheet). */
+function saveChild_(c) {
+  var b = c.body, ch = children_(), k = ch.list.filter(function (x) { return x.id === String(b.id || ''); })[0];
+  if (!k) return fail_('no_such_child');
+  if (b.name != null) {
+    var name = String(b.name).replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!name) return fail_('bad_name');
+    setCell_(ch.t, k.row, 'name', plain_(name, 40));
+  }
+  if (b.color != null) {
+    if (!/^#[0-9A-Fa-f]{6}$/.test(String(b.color))) return fail_('bad_color');
+    setCell_(ch.t, k.row, 'color', String(b.color));
+  }
+  if (b.photo != null) {
+    var photo = String(b.photo);
+    if (photo && (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(photo) || photo.length > 45000)) return fail_('bad_photo');
+    setCell_(ch.t, k.row, 'photo', photo);
+  }
+  return kidsView_(c, b.date);
+}
+
+/** Links for the kids' board and the TV: one of each at a time, kept only as scrambled values in the script's properties. */
+function devices_(props) {
+  try { return JSON.parse(props.getProperty('DEVICES') || '[]'); } catch (e) { return []; }
+}
+function makeDeviceLink_(c) {
+  var kind = String(c.body.kind || '');
+  if (DEVICE_KINDS.indexOf(kind) < 0) return fail_('bad_kind');
+  var key = secret_();
+  var list = devices_(c.props).filter(function (d) { return d.kind !== kind; });
+  list.push({ kind: kind, h: hash_(c.props, key), made: stamp_() });
+  c.props.setProperty('DEVICES', JSON.stringify(list));
+  return { ok: true, key: key, kind: kind };
+}
+function stopDeviceLink_(c) {
+  var kind = String(c.body.kind || '');
+  c.props.setProperty('DEVICES', JSON.stringify(devices_(c.props).filter(function (d) { return d.kind !== kind; })));
+  return kidsView_(c, c.body.date);
+}
+function deviceKind_(props, key) {
+  if (!isSecret_(key)) return '';
+  var h = hash_(props, key), d = devices_(props).filter(function (x) { return same_(x.h, h); })[0];
+  return d ? d.kind : '';
+}
+function setWelcome_(c) {
+  c.props.setProperty('TV_WELCOME', plain_(String(c.body.welcome == null ? '' : c.body.welcome).replace(/\s+/g, ' ').trim(), 200));
+  return kidsView_(c, c.body.date);
+}
+/** What the kids' board shows: today's lists, stars and prizes. Nothing else, and nothing can be changed from it. */
+function board_(c) {
+  var kind = deviceKind_(c.props, c.body.device);
+  if (!kind) return fail_('bad_key');
+  var today = today_(), view = kidsDay_(today);
+  view.ok = true; view.kind = kind; view.today = today;
+  var rest = [], d = dayOff_(today) ? today : addDays_(today, 1);
+  while (dayOff_(d) && rest.length < 4) { rest.push(d); d = addDays_(d, 1); }
+  view.rest = rest;                                                   // the Shabbos or Yom Tov days the board is set for, if one is near
+  if (kind === 'tv') {
+    var tomorrow = addDays_(today, 1), dishes = {};
+    dishes_().list.forEach(function (d) { dishes[d.id] = d; });
+    var menu = menus_().list.filter(function (m) { return (m.date === today || m.date === tomorrow) && dishes[m.dish]; });
+    var meal = function (date, names) {
+      return menu.filter(function (m) { return m.date === date && names.indexOf(m.meal) > -1; }).map(function (m) { return { name: dishes[m.dish].name, nameEs: dishes[m.dish].nameEs, meal: m.meal }; });
+    };
+    view.tonight = meal(today, ['supper', 'friday night', 'yom tov']);
+    view.tomorrowLunch = meal(tomorrow, ['lunch', 'school lunch', 'shabbos lunch', 'yom tov']);
+    view.tomorrowOff = dayOff_(tomorrow);
+    view.welcome = c.props.getProperty('TV_WELCOME') || '';
+  }
+  return view;
+}
+

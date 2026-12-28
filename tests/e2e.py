@@ -11,6 +11,8 @@ steps = []
 def ok(what): steps.append(what); print("ok  " + what)
 def shot(page, name):
     if SHOTS: page.screenshot(path=f"{SHOTS}/{name}.png")
+def go_people(page):   # People sits under More since build 36
+    page.get_by_role("navigation").get_by_role("button", name="More").click(); page.locator(".more-tile", has_text="People").click()
 def pin(page, digits):
     for d in digits: page.get_by_role("button", name=d, exact=True).click()
 
@@ -39,7 +41,7 @@ with sync_playwright() as p:
     ok("the first admin is created and lands on their day, with the bottom bar and the round button")
 
     # --- adding a person
-    a.get_by_role("navigation").get_by_role("button", name="People").click()
+    go_people(a)
     expect(a.get_by_text("Signed up")).to_be_visible(); shot(a, "3-people")
     a.get_by_role("button", name="Add a person").click()
     a.get_by_label("Name").fill("Rosa"); a.get_by_role("button", name="Español").click(); shot(a, "4-add")
@@ -65,7 +67,7 @@ with sync_playwright() as p:
     expect(m.get_by_role("navigation")).to_have_count(0); expect(m.locator(".fab")).to_have_count(0)
     expect(m.get_by_text("Hoy").first).to_be_visible()
     ok("the member chooses her PIN and sees her own day in Spanish, with no bottom bar and no round button")
-    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple']) {
+    refused = m.evaluate("""async () => { const out = {}; for (const action of ['people','addPerson','newLink','setActive','feedback','shop','shopAdd','shopRow','shopOff','saveItem','saveStore','setAisle','sayAisles','staff','setRate','markPaid','offerHours','cancelOffer','decideOffer','addTimeOff','removeTimeOff','decideRequest','kitchen','saveDish','addToMenu','removeFromMenu','saveTemplate','useTemplate','removeTemplate','setStaple','kids','addChild','giveStar','takeStar','saveProgramItem','savePrize','givePrize','saveChild','makeDeviceLink','stopDeviceLink','setWelcome']) {
         const r = await fetch(window.BCH_CONFIG.backendUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action, session: localStorage.getItem('bch_session'), name:'x', role:'admin', audio:'AAAA'})});
         out[action] = (await r.json()).error; } return out; }""")
     assert set(refused.values()) == {"forbidden"}, refused
@@ -200,7 +202,7 @@ with sync_playwright() as p:
     ok("the next morning the admin is asked about what was not done and moves it to tomorrow; daily tasks are not asked about")
 
     # --- staff (build 34): rate, suggested hours and her answer, the hours she came, pay by week, days off, We're out of
-    a.get_by_role("navigation").get_by_role("button", name="People").click()
+    go_people(a)
     rosa = a.locator("section.card").filter(has=a.get_by_role("heading", name="Rosa", exact=True))
     expect(rosa.get_by_text("No rate yet")).to_be_visible()
     rosa.get_by_role("button", name="Change", exact=True).click()
@@ -216,7 +218,7 @@ with sync_playwright() as p:
     offers.get_by_role("button", name="Otra hora").click()
     m.get_by_role("dialog").get_by_label("Desde").fill("10:00"); m.get_by_role("dialog").get_by_label("Hasta").fill("14:00")
     m.get_by_role("dialog").get_by_role("button", name="Enviar", exact=True).click(); expect(m.get_by_role("heading", name="Horas sugeridas")).to_have_count(0)
-    a.reload(); a.get_by_role("navigation").get_by_role("button", name="People").click()
+    a.reload(); go_people(a)
     expect(rosa.get_by_text("Other time · 10:00", exact=False)).to_be_visible(); rosa.get_by_role("button", name="Accept", exact=True).click()
     expect(rosa.get_by_text("Accepted", exact=False)).to_be_visible()
     ok("an admin sets a rate and suggests hours; she answers with another time, and the admin takes it")
@@ -224,7 +226,7 @@ with sync_playwright() as p:
     for _ in range(8): hours.get_by_role("button", name="Más").click()
     hours.get_by_role("button", name="Guardar", exact=True).click(); expect(hours.get_by_text("Guardado")).to_be_visible(); expect(hours.get_by_text("4 h").first).to_be_visible(); shot(m, "32-member-hours")
     assert "$" not in m.locator("main").inner_text(), "she never sees money"
-    a.reload(); a.get_by_role("navigation").get_by_role("button", name="People").click()
+    a.reload(); go_people(a)
     expect(rosa.get_by_text("4 h · $80.00")).to_be_visible()
     rosa.get_by_role("button", name="Hours", exact=True).click()
     a.get_by_role("dialog").get_by_label("Date").fill("2026-12-10"); a.get_by_role("dialog").get_by_label("Hours").fill("3")
@@ -264,15 +266,15 @@ with sync_playwright() as p:
     # --- language
     a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Español").click()
     expect(a.get_by_role("button", name="Cerrar sesión")).to_be_visible(); shot(a, "9-account-es")
-    a.get_by_role("button", name="Cerrar", exact=True).first.click(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible()
-    a.reload(); expect(a.get_by_role("navigation").get_by_role("button", name="Personas")).to_be_visible(); ok("an admin switches to Spanish and it is remembered")
+    a.get_by_role("button", name="Cerrar", exact=True).first.click(); expect(a.get_by_role("navigation").get_by_role("button", name="Más")).to_be_visible()
+    a.reload(); expect(a.get_by_role("navigation").get_by_role("button", name="Más")).to_be_visible(); ok("an admin switches to Spanish and it is remembered")
     a.get_by_role("button", name="Cuenta").click(); a.get_by_role("button", name="English").click(); a.get_by_role("button", name="Close", exact=True).first.click()
 
     # --- the round button
     before = len(state()["feedback"])
     a.get_by_role("button", name="Record feedback for the app").click()
     expect(a.get_by_text("Recording")).to_be_visible(); shot(a, "10-recording")
-    a.get_by_role("navigation").get_by_role("button", name="People").click()
+    go_people(a)
     expect(a.get_by_text("Recording")).to_be_visible(); ok("recording carries on while moving to another screen")
     a.wait_for_timeout(1200); a.get_by_role("button", name="Stop recording").click()
     expect(a.get_by_text("Sent", exact=True)).to_be_visible()
@@ -416,6 +418,53 @@ with sync_playwright() as p:
     a.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
     expect(a.get_by_text("Keep 2 gallons")).to_be_visible(); expect(a.locator(".room", has_text="Fridge")).to_be_visible(); shot(a, "39-staples")
     ok("a staple keeps how many to have and where it is kept")
+
+    # --- children (build 36): children, the program, a chore, a prize, stars, the stars card on a parent's day, the kids' board and the TV
+    a.get_by_role("navigation").get_by_role("button", name="More").click(); a.locator(".more-tile", has_text="Children").click()
+    expect(a.locator("body.kids-mode")).to_have_count(1)
+    a.get_by_role("button", name="Setup", exact=True).click()
+    for name in ["Ari", "Bina"]:
+        a.get_by_role("button", name="Add a child").click(); a.get_by_role("dialog").get_by_label("Name").fill(name)
+        a.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    a.get_by_role("button", name="Program", exact=True).click()
+    a.get_by_role("button", name="Add an item").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Name", exact=True).fill("Modeh Ani"); dlg.get_by_role("button", name="Morning", exact=True).click(); dlg.get_by_role("button", name="🙏").click()
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0)
+    a.get_by_role("button", name="Add an item").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Name", exact=True).fill("Clear the table"); dlg.get_by_role("button", name="Chores", exact=True).click(); dlg.get_by_role("button", name="Bina", exact=True).click()
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_role("heading", name="Chores · Bina")).to_be_visible(); shot(a, "40-program")
+    a.get_by_role("button", name="Prizes", exact=True).click(); a.get_by_role("button", name="Add a prize").click(); dlg = a.get_by_role("dialog")
+    dlg.get_by_label("Name", exact=True).fill("Ice cream"); dlg.get_by_label("Points to reach").fill("2"); dlg.get_by_role("button", name="🍦").click()
+    dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("Ice cream")).to_be_visible()
+    a.get_by_role("button", name="Stars", exact=True).click()
+    a.get_by_role("button", name="Give a star: Modeh Ani, Ari").click(); expect(a.get_by_role("button", name="Take back the star: Modeh Ani, Ari")).to_be_visible()
+    expect(a.locator(".kid-card", has_text="Ari").get_by_text("★ 1 this week · 1 points")).to_be_visible(); shot(a, "41-stars")
+    ok("parents add children, program items, a chore for one child and a prize, and give a star")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    card = a.locator(".kids-panel"); expect(card.get_by_role("heading", name="Stars · Morning")).to_be_visible()
+    expect(card.get_by_role("button", name="Give a star: Modeh Ani, Bina")).to_be_visible(); expect(card.get_by_text("Modeh Ani")).to_have_count(1); shot(a, "42-stars-card")
+    ok("a parent's day shows the stars there are to give now, and not those already given")
+    a.get_by_role("navigation").get_by_role("button", name="More").click(); a.locator(".more-tile", has_text="Children").click()
+    a.get_by_role("button", name="Setup", exact=True).click()
+    a.locator(".kid-row", has_text="Kids' board").get_by_role("button", name="Make a link").click()
+    a.get_by_role("button", name="Copy").click(); board_link = a.evaluate("navigator.clipboard.readText()")
+    assert "#b=" in board_link, board_link
+    a.get_by_role("button", name="Done").click()
+    tab = browser.new_context(viewport={"width": 1024, "height": 768}).new_page(); tab.on("pageerror", lambda e: errors.append(str(e)))
+    tab.goto(board_link); expect(tab.locator(".kid-card", has_text="Ari")).to_be_visible(); expect(tab.locator(".kid-card", has_text="Bina").get_by_text("Clear the table")).to_be_visible()
+    assert tab.get_by_role("button").count() == 0, "nothing on the board can be tapped"
+    assert "#" not in tab.url; shot(tab, "43-kids-board")
+    tab.reload(); expect(tab.locator(".kid-card", has_text="Ari")).to_be_visible()
+    ok("the kids' board opens from its link with no sign-in, shows each child's list and stars, and has nothing to tap")
+    a.locator(".kid-row", has_text="TV display").get_by_role("button", name="Make a link").click()
+    a.get_by_role("button", name="Copy").click(); tv_link = a.evaluate("navigator.clipboard.readText()"); a.get_by_role("button", name="Done").click()
+    tv = browser.new_context(viewport={"width": 1920, "height": 1080}).new_page(); tv.on("pageerror", lambda e: errors.append(str(e)))
+    tv.goto(tv_link); expect(tv.locator(".tv-kid", has_text="Bina")).to_be_visible(); expect(tv.get_by_text("Tomorrow's lunch")).to_be_visible(); shot(tv, "44-tv")
+    a.locator(".kid-row", has_text="Kids' board").get_by_role("button", name="Switch off").click()
+    expect(a.locator(".kid-row", has_text="Kids' board").get_by_role("button", name="Switch off")).to_have_count(0)
+    tab.reload(); expect(tab.get_by_text("This link no longer works")).to_be_visible()
+    ok("the TV display shows the children and the meals; a board link switched off stops working")
+    a.get_by_role("navigation").get_by_role("button", name="My day").click()
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
 
     # --- no link at all

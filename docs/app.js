@@ -86,6 +86,7 @@
     tasks: ["M9 6h11", "M9 12h11", "M9 18h11", "M4 6l1 1 2-2", "M4 12l1 1 2-2", "M4 18l1 1 2-2"],
     shop: ["M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8z", "M9 8V7a3 3 0 0 1 6 0v1"],
     dots: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
+    more: ["M5 5h5v5H5z", "M14 5h5v5h-5z", "M5 14h5v5H5z", "M14 14h5v5h-5z"],
     kitchen: ["M3 10h18", "M5 10v7a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-7", "M9 6.5c0-1 1-1.2 1-2.5", "M14 6.5c0-1 1-1.2 1-2.5"],
     plus: ["M12 5v14", "M5 12h14"]
   };
@@ -112,22 +113,33 @@
     if (j.error === "paused") return t("paused", { n: j.minutes || 15 });
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
       "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
-      "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template"];
+      "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template",
+      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists"];
     if (j.error === "day_off") return t("day_off_err");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
   }
 
   // ---- starting up
+  var waitingDevice = null;  // a kids' board or TV link opened on a device where someone is signed in: ask first
   var waitingKey = null;     // a different person's link opened on a device where someone is signed in: ask before switching
   function takeKeyFromAddress() {
+    var d = /^#([bt])=([0-9a-f]{64})$/.exec(location.hash || "");
+    if (d) {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+      if (store.get("session") && !store.get("device")) waitingDevice = { key: d[2], tv: d[1] === "t" };
+      else store.set("device", d[2]);
+      return;
+    }
     var m = /^#k=([0-9a-f]{64})$/.exec(location.hash || "");
     if (!m) return;
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+    store.del("device");
     if (store.get("key") === m[1]) return;
     if (store.get("session")) waitingKey = m[1];
     else store.set("key", m[1]);
   }
   function askAboutLink() {
+    if (waitingDevice) { S.note = ""; S.sheet = { kind: "boardask", key: waitingDevice.key, tv: waitingDevice.tv }; waitingDevice = null; render(); return; }
     if (!waitingKey) return;
     var key = waitingKey; waitingKey = null;
     api("who", { key: key }).then(function (j) {
@@ -143,10 +155,12 @@
   }
   // The opening screen (icon, name, "Building a home for Moshiach") stays up for at least a moment when the app opens.
   var openedAt = Date.now(), SPLASH_MS = 1200, splashDone = false;
+  var shownLast = 0;
   function show(screen) {
+    var asked = ++shownLast;                // while the opening screen waits, the screen asked for last is the one shown
     if (!splashDone && S.screen === "loading" && screen !== "loading") {
       var wait = openedAt + SPLASH_MS - Date.now();
-      if (wait > 0) return setTimeout(function () { show(screen); }, wait);
+      if (wait > 0) return setTimeout(function () { if (asked === shownLast) show(screen); }, wait);
     }
     if (screen !== "loading") splashDone = true;
     S.screen = screen; S.busy = false; render();
@@ -155,6 +169,7 @@
   function start() {
     S.note = ""; S.pin = ""; S.firstPin = "";
     if (!cfg.backendUrl) return show("offline");
+    if (store.get("device")) return startBoard();
     if (!store.get("session") && waitingKey) { store.set("key", waitingKey); waitingKey = null; }   // nobody is signed in after all
     if (store.get("session")) {
       api("me").then(function (j) {
@@ -310,6 +325,7 @@
   }
   function loadDay() {
     if (S.me && S.me.role === "member") loadWork();
+    if (S.me && S.me.role === "admin") { S.kidsDate = ""; loadKids(""); }
     return api("day").then(function (j) { if (j.ok) { S.day = j; render(); } }).catch(function () {});
   }
   function isBlue(area) { return area === "Bays Chabad"; }
@@ -458,6 +474,7 @@
       el("main", { class: "main" + (S.me.role === "admin" ? " with-nav" : "") },
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
         S.me.role === "member" ? offersCard() : null,
+        S.span === "today" ? starsCard() : null,
         S.day ? notDoneCard() : null,
         S.day ? (S.span === "today" ? todayCards() : weekCards()) : null,
         S.day ? othersCard() : null,
@@ -606,6 +623,276 @@
         el("button", { class: "btn main-action wide push-down", type: "button", text: t("add_person"), click: function () { S.note = ""; S.form = { role: "member", language: "en" }; S.sheet = { kind: "add" }; render(); } }))
     ];
   }
+
+  // ---- children (build 36, from the plan): stars, the program, prizes, and the kids' board and TV links; all in the kids' design
+  var PARTS = ["chinuch", "manners", "hygiene", "chores"];
+  var KID_TIMES = ["morning", "after school", "bedtime", "any"];
+  var KID_ICONS = ["⭐", "🙏", "📖", "🕯️", "🍽️", "🗣️", "🤝", "🪥", "🛁", "🧼", "🛏️", "👕", "🧹", "🧺", "🗑️", "🐟", "🌱", "🎒"];
+  var PRIZE_ICONS = ["🎁", "🍦", "🍕", "🚲", "📚", "🎨", "⚽", "🧸", "🧩", "🎟️", "🏊", "🎮", "💰", "🦁"];
+  function partName(p) { return t("part_" + p); }
+  function kidTime(x) { return t("time_" + x.replace(/ /g, "_")); }
+  function itemTitle(x) { return S.lang === "es" && x.titleEs ? x.titleEs : x.title; }
+  function timeNow(v) {
+    var h = v && v.hour != null ? v.hour : Number(new Date().toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/New_York" }));
+    return h < 12 ? "morning" : (h < 18 ? "after school" : "bedtime");
+  }
+  function loadKids(date) {
+    return api("kids", { date: date || S.kidsDate || "" }).then(function (j) { if (j.ok) { S.kids = j; S.kidsDate = j.date; render(); } }).catch(function () {});
+  }
+  function kidsDo(action, data, after) {
+    S.busy = true; render();
+    return api(action, Object.assign({ date: S.kidsDate || "" }, data)).then(function (j) {
+      S.busy = false;
+      if (j.ok && j.children) { S.kids = j; S.kidsDate = j.date; }
+      if (after) after(j); else if (!j.ok) S.note = errorText(j);
+      render();
+    }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+  }
+  function kidName(id) {
+    if (id === "all") return t("all_children");
+    var l = (S.kids && S.kids.children) || [];
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i].name;
+    return "";
+  }
+  function face(k, size) {
+    var box = el("span", { class: "face", "data-kid": k.color || "#7A5BC7", "data-size": String(size) });
+    if (k.photo) box.appendChild(el("img", { src: k.photo, alt: "" }));
+    else box.appendChild(el("span", { text: (k.name || "?").charAt(0) }));
+    return box;
+  }
+  function starBtn(k, x, date, can) {
+    if (!can) return el("span", { class: "star" + (x.done ? " on" : ""), role: "img", "aria-label": t(x.done ? "star_given" : "no_star_yet") }, icon(["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"], 22));
+    var label = t(x.done ? "take_star" : "give_star", { item: itemTitle(x), name: k.name });
+    return el("button", { class: "star" + (x.done ? " on" : ""), type: "button", "aria-label": label, "aria-pressed": String(x.done), disabled: !can || S.busy,
+      click: function () { kidsDo(x.done ? "takeStar" : "giveStar", { child: k.id, item: x.id, date: date }); } }, icon(["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"], 22));
+  }
+  function progress(k) {
+    if (!k.next) return null;
+    var pct = Math.max(4, Math.round(100 * (k.next.points - k.next.left) / k.next.points));
+    return el("div", { class: "prize-line" },
+      el("span", { class: "prize-icon", text: k.next.icon || "🎁" }),
+      el("div", { class: "bar" }, el("i", { "data-width": String(pct) })),
+      el("span", { class: "small", text: t("n_more", { n: k.next.left }) }));
+  }
+  function kidCard(k, date, can, onlyTime) {
+    var items = k.items.filter(function (x) { return !onlyTime || x.time === onlyTime || x.time === "any"; });
+    if (onlyTime) items = items.filter(function (x) { return !x.done; });
+    if (onlyTime && !items.length) return null;
+    return el("section", { class: "kid-card", "data-kid": k.color || "#7A5BC7" },
+      el("div", { class: "kid-top" }, face(k, 44), el("div", { class: "grow" }, el("h3", { text: k.name }),
+        el("div", { class: "small", text: t("week_stars", { n: k.week.stars, p: k.total }) }))),
+      onlyTime ? null : progress(k),
+      PARTS.map(function (p) {
+        var mine = items.filter(function (x) { return x.part === p; });
+        if (!mine.length) return null;
+        return [onlyTime ? null : el("div", { class: "kid-part", text: partName(p) }), mine.map(function (x) {
+          return el("div", { class: "kid-row" }, el("span", { class: "kid-icon", text: x.icon || "⭐" }), el("span", { class: "grow", text: itemTitle(x) }), starBtn(k, x, date, can));
+        })];
+      }));
+  }
+  // On a parent's day: what there is to give now, by time of day.
+  function starsCard() {
+    var v = S.kids;
+    if (!S.me || S.me.role !== "admin" || !v || v.date !== v.today || v.off || !v.children.length) return null;
+    var now = timeNow(v), cards = v.children.map(function (k) { return kidCard(k, v.today, true, now); }).filter(Boolean);
+    if (!cards.length) return null;
+    return el("section", { class: "kids-panel span" }, el("h2", { class: "kids-title", text: t("stars_now", { time: kidTime(now) }) }), cards);
+  }
+
+  function moreScreen() {
+    function tile(id, label, cls, d) {
+      return el("button", { class: "more-tile " + cls, type: "button", click: function () { goTab(id); } }, icon(d, 26), el("span", { text: label }));
+    }
+    return [header(t("app"), t("more")), el("main", { class: "main with-nav" },
+      el("div", { class: "more-grid span" }, tile("children", t("children"), "kids-tile", ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]), tile("people", t("people"), "", ICONS.people)))];
+  }
+  function kidsScreen() {
+    var v = S.kids, tab = S.kidsTab || "stars";
+    function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.kidsTab = id; S.note = ""; render(); } }); }
+    var main = tab === "program" ? [t("add_item"), function () { openProgramItem(null); }]
+      : tab === "prizes" ? [t("add_prize"), function () { S.note = ""; S.form = { name: "", points: "", icon: "🎁", children: ["all"] }; S.sheet = { kind: "prize" }; render(); }] : null;
+    return [
+      el("header", { class: "head" }, el("div", null, el("div", { class: "eyebrow", text: t("area_Family") }), el("h1", { text: t("children") })),
+        el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount })),
+      el("main", { class: "main with-nav" },
+        main ? el("div", { class: "btn-row span" }, el("button", { class: "btn gold-action", type: "button", disabled: !v, text: main[0], click: main[1] })) : null,
+        el("div", { class: "seg kids-seg span" }, seg("stars", t("stars")), seg("program", t("program")), seg("prizes", t("prizes")), seg("board", t("boards"))),
+        S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
+        v ? (tab === "program" ? programList(v) : tab === "prizes" ? prizeList(v) : tab === "board" ? boardsTab(v) : starsTab(v)) : null)
+    ];
+  }
+  function starsTab(v) {
+    var days = [];
+    for (var i = 0; i < 7; i++) days.push(addIso(v.today, -i));
+    return [
+      el("div", { class: "span" }, pills(days.map(function (d) { return [d, dayLabel(d, v.today)]; }), v.date, function (d) { S.kidsDate = d; loadKids(d); })),
+      v.focus ? el("div", { class: "focus span", text: v.focus }) : null,
+      v.off ? el("div", { class: "span" }, el("span", { class: "tag", text: t(v.off) })) : null,
+      v.children.map(function (k) { return kidCard(k, v.date, !v.todayOff); })
+    ];
+  }
+  function programList(v) {
+    var rows = [el("div", { class: "kid-card span plain-card" },
+      el("label", { for: "focus-in", class: "kid-part", text: t("week_focus") }),
+      el("div", { class: "inline-add" },
+        el("input", { id: "focus-in", type: "text", maxlength: "120", autocomplete: "off", value: S.form.focus != null ? S.form.focus : v.focus, input: function (e) { S.form.focus = e.target.value; } }),
+        el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("save"), click: function () { kidsDo("setFocus", { focus: S.form.focus != null ? S.form.focus : v.focus }, function (j) { if (j.ok) { S.form.focus = null; S.note = t("saved"); } }); } })))];
+    PARTS.forEach(function (p) {
+      var mine = v.program.filter(function (x) { return x.part === p && x.active; });
+      if (!mine.length) return;
+      if (p === "chores") {
+        v.children.forEach(function (k) {
+          var his = mine.filter(function (x) { return x.children[0] === k.id; });
+          if (!his.length) return;
+          rows.push(el("section", { class: "kid-card", "data-kid": k.color || "#7A5BC7" }, el("h3", { text: partName(p) + " · " + k.name }),
+            his.map(function (x, i) {
+              return el("div", { class: "kid-row" },
+                el("button", { class: "grow plain-text", type: "button", click: function () { openProgramItem(x); } }, el("span", { text: (x.icon ? x.icon + " " : "") + itemTitle(x) }),
+                  el("div", { class: "small", text: [t("often_" + x.often), kidTime(x.time), t("n_points", { n: x.points })].join(" · ") })),
+                el("button", { class: "tick", type: "button", "aria-label": t("move_up", { item: itemTitle(x) }), disabled: i === 0 || S.busy, click: function () { kidsDo("moveProgramItem", { id: x.id, dir: -1 }); } }, icon(["M6 15l6-6 6 6"], 18)),
+                el("button", { class: "tick", type: "button", "aria-label": t("move_down", { item: itemTitle(x) }), disabled: i === his.length - 1 || S.busy, click: function () { kidsDo("moveProgramItem", { id: x.id, dir: 1 }); } }, icon(["M6 9l6 6 6-6"], 18)));
+            })));
+        });
+        return;
+      }
+      rows.push(el("section", { class: "kid-card plain-card" }, el("h3", { text: partName(p) }), mine.map(function (x) {
+        return el("button", { class: "kid-row plain-text wide-row", type: "button", click: function () { openProgramItem(x); } },
+          el("span", { class: "kid-icon", text: x.icon || "⭐" }),
+          el("div", { class: "grow" }, el("div", { text: itemTitle(x) }), el("div", { class: "small", text: [x.children.map(kidName).join(", "), t("often_" + x.often), kidTime(x.time), t("n_points", { n: x.points })].join(" · ") })));
+      })));
+    });
+    var off = v.program.filter(function (x) { return !x.active; });
+    if (off.length) rows.push(el("section", { class: "kid-card plain-card" }, el("h3", { text: t("switched_off") }),
+      off.map(function (x) { return el("button", { class: "kid-row plain-text wide-row", type: "button", click: function () { openProgramItem(x); } }, el("span", { class: "grow", text: itemTitle(x) })); })));
+    return rows;
+  }
+  function prizeList(v) {
+    return v.prizes.map(function (p) {
+      var reached = v.children.map(function (k) { return { k: k, r: k.reached.filter(function (x) { return x.id === p.id; })[0] }; }).filter(function (x) { return x.r; });
+      return el("section", { class: "kid-card plain-card" + (p.active ? "" : " faded") },
+        el("button", { class: "kid-row plain-text wide-row", type: "button", click: function () { S.note = ""; S.form = { id: p.id, name: p.name, points: String(p.points), icon: p.icon, children: p.children.slice(), active: p.active }; S.sheet = { kind: "prize" }; render(); } },
+          el("span", { class: "prize-icon big", text: p.icon || "🎁" }),
+          el("div", { class: "grow" }, el("h3", { text: p.name }), el("div", { class: "small", text: t("n_points", { n: p.points }) + " · " + p.children.map(kidName).join(", ") }))),
+        reached.map(function (x) {
+          return el("div", { class: "kid-row" }, face(x.k, 28), el("span", { class: "grow", text: x.k.name }),
+            el("button", { class: "btn small-btn" + (x.r.given ? "" : " gold-action"), type: "button", disabled: S.busy, text: t(x.r.given ? "given" : "mark_given"),
+              click: function () { kidsDo("givePrize", { child: x.k.id, prize: p.id, given: !x.r.given }); } }));
+        }));
+    });
+  }
+  function boardsTab(v) {
+    function linkRow(kind, label) {
+      return el("div", { class: "kid-row" }, el("span", { class: "grow", text: label }),
+        v.links[kind] ? el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("switch_off"), click: function () { kidsDo("stopDeviceLink", { kind: kind }); } }) : null,
+        el("button", { class: "btn small-btn gold-action", type: "button", disabled: S.busy, text: t(v.links[kind] ? "new_link" : "make_link"), click: function () {
+          kidsDo("makeDeviceLink", { kind: kind }, function (j) {
+            if (!j.ok) { S.note = errorText(j); return; }
+            S.kids.links[kind] = true;
+            S.sheet = { kind: "link", name: label, link: location.origin + location.pathname + "#" + (kind === "tv" ? "t" : "b") + "=" + j.key };
+          });
+        } }));
+    }
+    return [
+      el("section", { class: "kid-card plain-card span" }, linkRow("board", t("kids_board")), linkRow("tv", t("tv_display")),
+        el("label", { for: "welcome-in", class: "kid-part", text: t("shabbos_welcome") }),
+        el("div", { class: "inline-add" },
+          el("input", { id: "welcome-in", type: "text", maxlength: "200", autocomplete: "off", value: S.form.welcome != null ? S.form.welcome : v.welcome, input: function (e) { S.form.welcome = e.target.value; } }),
+          el("button", { class: "btn small-btn", type: "button", disabled: S.busy, text: t("save"), click: function () { kidsDo("setWelcome", { welcome: S.form.welcome != null ? S.form.welcome : v.welcome }, function (j) { if (j.ok) { S.form.welcome = null; S.note = t("saved"); } }); } }))),
+      v.children.map(function (k) {
+        return el("button", { class: "kid-card kid-row plain-text wide-row", "data-kid": k.color || "#7A5BC7", type: "button", click: function () { S.note = ""; S.form = { color: k.color }; S.sheet = { kind: "child", child: k }; render(); } },
+          face(k, 52), el("h3", { class: "grow", text: k.name }));
+      }),
+      el("button", { class: "btn wide span", type: "button", text: t("add_child"), click: function () { S.note = ""; S.form = { name: "", color: "#7A5BC7" }; S.sheet = { kind: "child", child: null }; render(); } })
+    ];
+  }
+  function openProgramItem(x) {
+    S.note = "";
+    S.form = x ? { id: x.id, title: x.title, titleEs: x.titleEs, part: x.part, children: x.children.slice(), often: x.often, time: x.time, points: x.points, icon: x.icon, active: x.active }
+      : { id: "", title: "", titleEs: "", part: "chinuch", children: ["all"], often: "daily", time: "any", points: 1, icon: "⭐", active: true };
+    S.sheet = { kind: "pitem" };
+    render();
+  }
+  // A photo is made small on the phone before it is kept.
+  function shrinkPhoto(file, done) {
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var c = document.createElement("canvas"), s = 200, w = img.naturalWidth, h = img.naturalHeight, m = Math.min(w, h);
+      c.width = s; c.height = s;
+      c.getContext("2d").drawImage(img, (w - m) / 2, (h - m) / 2, m, m, 0, 0, s, s);
+      URL.revokeObjectURL(url);
+      done(c.toDataURL("image/jpeg", 0.78));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); done(""); };
+    img.src = url;
+  }
+
+  // ---- the kids' board and the TV display: opened from a link set up once on that device; they only look
+  var SUN = { lat: 40.5884, lon: -73.6579 };   // Long Beach, New York
+  function sunset(iso) {
+    var p = iso.split("-"), rad = Math.PI / 180;
+    var n = Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000 + 2440587.5 - 2451545 + 0.0008);
+    var j = n - SUN.lon / 360, M = (357.5291 + 0.98560028 * j) % 360;
+    var C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+    var L = (M + C + 180 + 102.9372) % 360, transit = 2451545 + j + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * L * rad);
+    var dec = Math.asin(Math.sin(L * rad) * Math.sin(23.4397 * rad));
+    var w = Math.acos((Math.sin(-0.833 * rad) - Math.sin(SUN.lat * rad) * Math.sin(dec)) / (Math.cos(SUN.lat * rad) * Math.cos(dec))) / rad;
+    return (transit + w / 360 - 2440587.5) * 86400000;
+  }
+  // From 18 minutes before sunset on the eve until 50 minutes after sunset on the last day, the board is set and does not change.
+  function restNow(v) {
+    if (!v.rest || !v.rest.length) return false;
+    var now = Date.now(), start = v.rest[0] === v.today ? -Infinity : sunset(v.today) - 18 * 60000;
+    return now >= start && now < sunset(v.rest[v.rest.length - 1]) + 50 * 60000;
+  }
+  var boardTimer = null;
+  function loadBoard() {
+    api("board", { device: store.get("device") }).then(function (j) {
+      if (j.ok) { S.board = j; S.rest = restNow(j); render(); }
+      else if (j.error === "bad_key") { store.del("device"); S.board = null; S.note = "link_off"; show("closed"); }
+    }).catch(function () {});
+  }
+  function startBoard() {
+    show("board"); loadBoard();
+    clearInterval(boardTimer);
+    boardTimer = setInterval(function () {
+      if (S.screen !== "board") return clearInterval(boardTimer);
+      if (S.rest && S.board) { if (!restNow(S.board)) location.reload(); return; }
+      loadBoard();
+    }, 60000);
+  }
+  function boardScreen() {
+    var v = S.board;
+    if (!v) return [el("div", { class: "kids-frame" })];
+    if (v.kind === "tv") return tvScreen(v);
+    return [el("div", { class: "kids-frame board" },
+      el("header", { class: "board-head" }, el("h1", { text: niceDate(v.today, { weekday: "long", month: "long", day: "numeric" }) }), el("div", { class: "heb-big", text: hebDate(v.today) })),
+      v.focus ? el("div", { class: "focus", text: v.focus }) : null,
+      el("div", { class: "kid-grid" }, v.children.map(function (k) { return kidCard(k, v.today, false); })))];
+  }
+  function tvScreen(v) {
+    var now = new Date();
+    var meal = function (title, list) {
+      return el("section", { class: "card" }, el("div", { class: "room", text: title }),
+        list.length ? list.map(function (d) { return el("div", { class: "tv-dish", text: named(d) }); }) : el("div", { class: "tv-dish quiet", text: "—" }));
+    };
+    var tiles = v.children.map(function (k) {
+      return el("section", { class: "kid-card tv-kid", "data-kid": k.color || "#7A5BC7" },
+        el("div", { class: "kid-top" }, face(k, 64), el("div", { class: "grow" }, el("h3", { text: k.name }),
+          el("div", { class: "tv-stars", text: "★ " + k.week.stars }))),
+        k.items.slice(0, 8).map(function (x) {
+          return el("div", { class: "kid-row" + (x.done ? " done" : "") }, el("span", { class: "kid-icon", text: x.icon || "⭐" }), el("span", { class: "grow", text: itemTitle(x) }), x.done ? el("span", { class: "gold-star", text: "★" }) : null);
+        }));
+    });
+    return [el("div", { class: "tv" },
+      el("header", { class: "tv-head" },
+        el("div", null, el("div", { class: "tv-date", text: niceDate(v.today, { weekday: "long", month: "long", day: "numeric" }) }), el("div", { class: "heb-big", text: hebDate(v.today) })),
+        S.rest ? el("div", { class: "tv-welcome", text: v.welcome || t("good_shabbos") })
+          : el("div", { class: "tv-clock", text: now.toLocaleTimeString(S.lang === "es" ? "es" : "en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }) })),
+      el("div", { class: "tv-body" },
+        el("div", { class: "kids-panel tv-kids" }, tiles),
+        el("div", { class: "tv-side" }, meal(t(v.off || v.tomorrowOff ? "tonight" : "tonights_supper"), v.tonight || []), meal(t("tomorrows_lunch"), v.tomorrowLunch || []))))];
+  }
+  setInterval(function () { if (S.screen === "board" && S.board && S.board.kind === "tv" && !S.rest) render(); }, 30000);
 
   // ---- kitchen (admins; build 35, from the plan): a menu by day and meal that feeds the shopping list, dishes, templates, staples
   var COURSES = ["fish", "soup", "salad", "main", "side", "dessert", "breakfast", "other"];
@@ -1271,24 +1558,27 @@
     if (id === "day") loadDay();
     if (id === "shop") loadShop();
     if (id === "kitchen") loadKitchen();
+    if (id === "children") loadKids();
     render();
   }
   // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
   function topbar() {
     var admin = S.me.role === "admin";
     function item(id, label) {
-      return el("button", { type: "button", "aria-current": S.tab === id ? "page" : false, text: label, click: function () { goTab(id); } });
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children"));
+      return el("button", { type: "button", "aria-current": here ? "page" : false, text: label, click: function () { goTab(id); } });
     }
     return el("div", { class: "topbar" },
       el("div", { class: "brand" }, el("span", { class: "brand-mark" }, icon(ICONS.home, 22)), el("span", { text: t("app") })),
-      admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("tasks", t("tasks")), item("kitchen", t("kitchen")), item("shop", t("shopping")), item("people", t("people"))) : null,
+      admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("tasks", t("tasks")), item("kitchen", t("kitchen")), item("shop", t("shopping")), item("more", t("more"))) : null,
       el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
   }
   function nav() {
     function item(id, label, d) {
-      return el("button", { type: "button", "aria-current": S.tab === id ? "page" : false, click: function () { goTab(id); } }, icon(d), el("span", { text: label }));
+      var here = S.tab === id || (id === "more" && (S.tab === "people" || S.tab === "children"));
+      return el("button", { type: "button", "aria-current": here ? "page" : false, click: function () { goTab(id); } }, icon(d), el("span", { text: label }));
     }
-    return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("kitchen", t("kitchen"), ICONS.kitchen), item("shop", t("shopping"), ICONS.shop), item("people", t("people"), ICONS.people)));
+    return el("nav", { class: "nav", "aria-label": t("app") }, el("div", { class: "nav-in" }, item("day", t("my_day"), ICONS.day), item("tasks", t("tasks"), ICONS.tasks), item("kitchen", t("kitchen"), ICONS.kitchen), item("shop", t("shopping"), ICONS.shop), item("more", t("more"), ICONS.more)));
   }
 
   // ---- panels
@@ -1503,6 +1793,128 @@
                 S.sheet = null; S.form = {}; render(); loadLibrary(); S.day = null;
               }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
           } }))
+      ];
+    }
+    if (sh.kind === "pitem") {
+      var pf = S.form, kids = S.kids.children;
+      var whoBox = el("div", { class: "pills" });
+      var choices = (pf.part === "chores" ? [] : [["all", t("all_children")]]).concat(kids.map(function (k) { return [k.id, k.name]; }));
+      choices.forEach(function (o) {
+        whoBox.appendChild(el("button", { type: "button", "aria-pressed": String(pf.children.indexOf(o[0]) > -1), text: o[1], click: function () {
+          if (pf.part === "chores" || o[0] === "all") pf.children = [o[0]];
+          else {
+            pf.children = pf.children.filter(function (x) { return x !== "all"; });
+            var at = pf.children.indexOf(o[0]);
+            if (at > -1) pf.children.splice(at, 1); else pf.children.push(o[0]);
+            if (!pf.children.length) pf.children = ["all"];
+          }
+          render();
+        } }));
+      });
+      var swaps = pf.id && pf.part === "chores" ? S.kids.program.filter(function (x) { return x.active && x.part === "chores" && x.id !== pf.id && x.children[0] !== pf.children[0]; }) : [];
+      return [
+        el("h2", { text: pf.id ? pf.title : t("add_item") }),
+        el("label", { for: "pi-title", text: t("name") }),
+        el("input", { id: "pi-title", type: "text", maxlength: "80", autocomplete: "off", value: pf.title, input: function (e) { pf.title = e.target.value; } }),
+        el("label", { for: "pi-es", text: t("in_spanish") }),
+        el("input", { id: "pi-es", type: "text", maxlength: "80", autocomplete: "off", value: pf.titleEs, input: function (e) { pf.titleEs = e.target.value; } }),
+        el("div", { class: "room", text: t("part") }),
+        pills(PARTS.map(function (p) { return [p, partName(p)]; }), pf.part, function (p) {
+          pf.part = p;
+          if (p === "chores" && (pf.children.length !== 1 || pf.children[0] === "all")) pf.children = kids.length ? [kids[0].id] : [];
+          render();
+        }),
+        el("div", { class: "room", text: t("for_whom") }), whoBox,
+        el("div", { class: "room", text: t("how_often") }),
+        pills([["daily", t("often_daily")], ["weekly", t("often_weekly")], ["once", t("often_once")]], pf.often, function (o) { pf.often = o; render(); }),
+        el("div", { class: "room", text: t("time_of_day") }),
+        pills(KID_TIMES.map(function (x) { return [x, kidTime(x)]; }), pf.time, function (x) { pf.time = x; render(); }),
+        el("div", { class: "room", text: t("points") }),
+        pills([1, 2, 3, 5, 10].map(function (n) { return [n, String(n)]; }), pf.points, function (n) { pf.points = n; render(); }),
+        el("div", { class: "room", text: t("picture") }),
+        pills(KID_ICONS.map(function (x) { return [x, x]; }), pf.icon, function (x) { pf.icon = x; render(); }),
+        pf.id ? pills([[true, t("on")], [false, t("switched_off")]], pf.active, function (a) { pf.active = a; render(); }) : null,
+        swaps.length ? el("div", { class: "room", text: t("swap_with") }) : null,
+        swaps.length ? pills(swaps.map(function (x) { return [x.id, itemTitle(x) + " · " + kidName(x.children[0])]; }), "", function (id) {
+          kidsDo("swapChores", { id: pf.id, with: id }, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+        }) : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn gold-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            kidsDo("saveProgramItem", { id: pf.id, title: pf.title, titleEs: pf.titleEs, part: pf.part, children: pf.children, often: pf.often, time: pf.time, points: pf.points, icon: pf.icon, active: pf.active },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "prize") {
+      var zf = S.form, zkids = S.kids.children, zwho = el("div", { class: "pills" });
+      [["all", t("all_children")]].concat(zkids.map(function (k) { return [k.id, k.name]; })).forEach(function (o) {
+        zwho.appendChild(el("button", { type: "button", "aria-pressed": String(zf.children.indexOf(o[0]) > -1), text: o[1], click: function () {
+          if (o[0] === "all") zf.children = ["all"];
+          else {
+            zf.children = zf.children.filter(function (x) { return x !== "all"; });
+            var at = zf.children.indexOf(o[0]);
+            if (at > -1) zf.children.splice(at, 1); else zf.children.push(o[0]);
+            if (!zf.children.length) zf.children = ["all"];
+          }
+          render();
+        } }));
+      });
+      return [
+        el("h2", { text: zf.id ? zf.name : t("add_prize") }),
+        el("label", { for: "pz-name", text: t("name") }),
+        el("input", { id: "pz-name", type: "text", maxlength: "60", autocomplete: "off", value: zf.name, input: function (e) { zf.name = e.target.value; } }),
+        el("label", { for: "pz-points", text: t("points_to_reach") }),
+        el("input", { id: "pz-points", type: "number", inputmode: "numeric", min: "1", step: "1", value: zf.points, input: function (e) { zf.points = e.target.value; } }),
+        el("div", { class: "room", text: t("picture") }),
+        pills(PRIZE_ICONS.map(function (x) { return [x, x]; }), zf.icon, function (x) { zf.icon = x; render(); }),
+        el("div", { class: "room", text: t("for_whom") }), zwho,
+        zf.id ? pills([[true, t("on")], [false, t("switched_off")]], zf.active, function (a) { zf.active = a; render(); }) : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn gold-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            kidsDo("savePrize", { id: zf.id, name: zf.name, points: Number(zf.points), icon: zf.icon, children: zf.children, active: zf.active !== false },
+              function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "child") {
+      var ck = sh.child || { id: "", name: "", photo: "" }, cf = S.form;
+      var colors = ["#B4236A", "#B5400C", "#0B7A6E", "#1F5FCC", "#7A5BC7", "#B8860B", "#2E7D32", "#C2185B"];
+      var colorBox = el("div", { class: "swatches" });
+      colors.forEach(function (c) {
+        colorBox.appendChild(el("button", { type: "button", class: "swatch", "data-bg": c, "aria-label": c, "aria-pressed": String((cf.color || "").toUpperCase() === c), click: function () { cf.color = c; render(); } }));
+      });
+      return [
+        el("h2", { text: ck.id ? ck.name : t("add_child") }),
+        el("label", { for: "child-name", text: t("name") }),
+        el("input", { id: "child-name", type: "text", maxlength: "40", autocomplete: "off", value: cf.name != null ? cf.name : ck.name, input: function (e) { cf.name = e.target.value; } }),
+        ck.id ? el("div", { class: "kid-row" }, face({ name: ck.name, color: cf.color, photo: cf.photo != null ? cf.photo : ck.photo }, 72),
+          el("label", { class: "btn small-btn", for: "child-photo", text: t("photo") }),
+          el("input", { id: "child-photo", class: "hidden-file", type: "file", accept: "image/*", change: function (e) {
+            var f = e.target.files && e.target.files[0];
+            if (f) shrinkPhoto(f, function (data) { if (data) { cf.photo = data; render(); } else { S.note = t("failed"); render(); } });
+          } })) : null,
+        el("div", { class: "room", text: t("color") }), colorBox,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+          el("button", { class: "btn gold-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
+            var data = { id: ck.id, color: cf.color };
+            if (cf.photo != null) data.photo = cf.photo;
+            if (cf.name != null) data.name = cf.name;
+            kidsDo(ck.id ? "saveChild" : "addChild", data, function (j) { if (j.ok) { S.sheet = null; S.form = {}; } else S.note = errorText(j); });
+          } }))
+      ];
+    }
+    if (sh.kind === "boardask") {
+      return [
+        el("h2", { text: t(sh.tv ? "tv_here_q" : "board_here_q") }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", text: t("show_here"), click: function () { store.set("device", sh.key); S.sheet = null; startBoard(); } }),
+          el("button", { class: "btn main-action", type: "button", text: t("stay_as", { name: S.me.name }), click: closeSheet }))
       ];
     }
     if (sh.kind === "menuadd") {
@@ -2059,18 +2471,25 @@
     else if (S.screen === "setup") parts = [doorSetup()];
     else if (S.screen === "lost") parts = [doorLost()];
     else if (S.screen === "pin") parts = [doorPin()];
+    else if (S.screen === "board") parts = boardScreen();
     else {
       var admin = S.me.role === "admin";
-      parts = [topbar()].concat(admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
+      parts = [topbar()].concat(admin && S.tab === "more" ? moreScreen() : admin && S.tab === "children" ? kidsScreen() : admin && S.tab === "people" ? peopleScreen() : (admin && S.tab === "tasks" ? tasksScreen() : (admin && S.tab === "shop" ? shopScreen() : (admin && S.tab === "kitchen" ? kitchenScreen() : dayScreen()))));
       if (admin) parts = parts.concat([nav()], recParts());
       if (S.sheet) parts.push(el("div", { class: "veil", click: function (e) { if (e.target === e.currentTarget) closeSheet(); } }, el("div", { class: "sheet", role: "dialog", "aria-modal": "true" },
         el("button", { class: "x", type: "button", "aria-label": t("close"), click: closeSheet }, icon(["M6 6l12 12", "M18 6L6 18"], 20)), sheetBody())));
     }
+    var kidsLook = S.screen === "board" || (S.screen === "home" && S.me && S.me.role === "admin" && S.tab === "children");
+    document.body.classList.toggle("kids-mode", kidsLook && !(S.screen === "board" && S.board && S.board.kind === "tv"));
+    root.classList.toggle("full", S.screen === "board");
     drawing = true;
     root.textContent = "";
     addKid(root, parts);
     setWheels(root);
     Array.prototype.forEach.call(root.querySelectorAll("[data-width]"), function (bar) { bar.style.width = bar.getAttribute("data-width") + "%"; });
+    Array.prototype.forEach.call(root.querySelectorAll("[data-kid]"), function (x) { x.style.setProperty("--kid", x.getAttribute("data-kid")); });
+    Array.prototype.forEach.call(root.querySelectorAll("[data-size]"), function (x) { x.style.width = x.style.height = x.getAttribute("data-size") + "px"; });
+    Array.prototype.forEach.call(root.querySelectorAll("[data-bg]"), function (x) { x.style.background = x.getAttribute("data-bg"); });
     if (active) { var again = document.getElementById(active); if (again && again.focus) again.focus(); }
     drawing = false;
     saveTyped();
