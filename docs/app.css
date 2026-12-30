@@ -170,9 +170,9 @@ input[type="date"] { width: 100%; height: 48px; border-radius: 14px; border: 1px
   .topnav { display: flex; gap: 6px; }
   .topnav button { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: transparent; font-weight: 700; font-size: 15px; }
   .topnav button[aria-current="page"] { background: var(--accent); color: #FFFFFF; }
-  .topbar .avatar { margin-left: auto; }
+  .topbar .head-end { margin-left: auto; }
   .head { width: 100%; max-width: 1180px; margin: 0 auto; padding: 30px 32px 18px; }
-  .head .avatar { display: none; }
+  .head .head-end { display: none; }
   h1 { font-size: 36px; }
   .eyebrow { font-size: 15px; }
   .main, .main.with-nav { flex: none; width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 32px 112px; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-content: start; gap: 16px; }
@@ -384,3 +384,22 @@ body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-presse
 /* the Children button in the bars takes the children's purple while their screen is open */
 .kids-mode .nav button[aria-current="page"] { color: #6B4FA8; }
 @media (min-width: 900px) { .kids-mode .topnav button[aria-current="page"] { background: #7A5BC7; } }
+/* notices: the bell, what comes up over the screen, and the lines pinned to the top of a day (build 45) */
+.head-end { flex: none; display: flex; align-items: center; gap: 8px; }
+.bell { width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; color: var(--accent); display: flex; align-items: center; justify-content: center; }
+.kids-mode .bell { color: #7A5BC7; }
+.bell-row { color: var(--accent); }
+.pins { display: flex; flex-direction: column; gap: 6px; }
+.pin { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 2px 0 12px; border-radius: 14px; background: var(--tag); color: var(--tag-ink); font-size: 15px; font-weight: 700; }
+.pin > svg { flex: none; }
+.pin .grow { flex: 1 1 auto; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; }
+.pin .circle { border-color: var(--tag-ink); }
+.notices { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(94vw, 440px); z-index: 9; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.notice { pointer-events: auto; padding: 14px 16px; border-radius: 20px; background: #FFFFFF; border: 2px solid var(--accent); box-shadow: 0 10px 30px rgba(31, 51, 40, .28); animation: notice-in .4s ease-out; }
+.notice-top { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 14px; font-weight: 700; }
+.notice-title { margin-top: 4px; font-size: 18px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.notice-text { margin-top: 2px; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.notice .btn-row { margin-top: 12px; }
+@keyframes notice-in { from { transform: translateY(-120%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .notice { animation: none; } }
+.sent .row > svg { flex: none; color: var(--accent); }

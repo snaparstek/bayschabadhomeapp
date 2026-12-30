@@ -82,6 +82,7 @@ function load(options = {}) {
             const seen = options.seen === undefined ? 'Milk 2\nChallah\nThe picture shows: a handwritten list.' : options.seen;
             return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: seen } }] }) };
           }
+          if (/^Translate the message/.test(asked.messages[0].content)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: options.translated || 'ES ' + asked.messages[1].content } }] }) };
           if (options.understood === 'error') return { getResponseCode: () => 500, getContentText: () => '{}' };
           const rules = asked.messages[0].content;
           if (rules.indexOf('into aisles') > -1) {   // aisles said in a store: by default the first two products go in a first aisle

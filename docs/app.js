@@ -78,6 +78,8 @@
     return svg;
   }
   var ICONS = {
+    bell: ["M18 15V10a6 6 0 0 0-12 0v5l-2 2.5h16z", "M10 20.5a2.2 2.2 0 0 0 4 0"],
+    pin: ["M9 3h6l-1 6 3 3.5H7L10 9z", "M12 12.5V21"],
     pencil: ["M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z", "M14.5 6.5l3 3"],
     swap: ["M7 4L3 8l4 4", "M3 8h14", "M17 12l4 4-4 4", "M21 16H7"],
     round: ["M20 11a8 8 0 0 0-14.5-4L3 9", "M3 4v5h5", "M4 13a8 8 0 0 0 14.5 4L21 15", "M21 20v-5h-5"],
@@ -98,7 +100,7 @@
   };
 
   // ---- talking to the back end
-  var LOOKS = /^(me|who|many|day|tasks|shop|kitchen|kids|upcoming|records|people|staff|trips|events|setups|outLists|guests|outOfItems|manual|myWork|pictures|setupPhoto|guestHistory|listSources|board|language|feedback|sayTask|sayAisles|readBought)$/;
+  var LOOKS = /^(me|who|many|notices|day|tasks|shop|kitchen|kids|upcoming|records|people|staff|trips|events|setups|outLists|guests|outOfItems|manual|myWork|pictures|setupPhoto|guestHistory|listSources|board|language|feedback|sayTask|sayAisles|readBought)$/;
   var changes = 0, onTheirWay = 0;          // how many changes were sent, and how many have not been answered yet
   function api(action, data) {
     if (LOOKS.test(action)) return post(action, data);
@@ -124,7 +126,7 @@
 
   // ---- quick screens (build 43): a screen opens at once with what it last showed and is refreshed behind it; several are asked for in one trip.
   // What the screens last showed is kept on the phone, for the person signed in; pay, guests and their phone numbers are not.
-  var VIEWS = { day: "day", kids: "kids", upcoming: "upcoming", myWork: "work", tasks: "library", kitchen: "kitchen", shop: "shop", people: "people", staff: "staff", guests: "guests" };
+  var VIEWS = { day: "day", kids: "kids", upcoming: "upcoming", myWork: "work", tasks: "library", kitchen: "kitchen", shop: "shop", people: "people", staff: "staff", guests: "guests", notices: "notices" };
   var KEPT = ["day", "kids", "upcoming", "myWork", "tasks", "kitchen", "shop"], TODAYS = ["day", "kids", "upcoming", "myWork"];
   var lookedAt = {};
   function houseToday() { try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); } catch (e) { return ""; } }
@@ -188,7 +190,7 @@
   }
   /** Whether a screen was looked at a moment ago and nothing was changed since. */
   function justLooked(action) { var l = lookedAt[action]; return !!l && !!S[VIEWS[action]] && l.changes === changes && Date.now() - l.at < 10000; }
-  function dayLooks(role) { return role === "admin" ? [["day"], ["kids", { date: "" }], ["upcoming"]] : [["day"], ["myWork"]]; }
+  function dayLooks(role) { return role === "admin" ? [["day"], ["notices"], ["kids", { date: "" }], ["upcoming"]] : [["day"], ["notices"], ["myWork"]]; }
   function never() {}
   /** Once My day is up, the other screens are fetched in one trip, so that they are there when they are opened. */
   function lookAhead() {
@@ -408,7 +410,7 @@
   function header(eyebrow, title, quiet) {
     return el("header", { class: "head" },
       el("div", null, el("div", { class: "eyebrow" + (quiet ? " quiet" : ""), text: eyebrow }), el("h1", { text: title })),
-      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
+      el("div", { class: "head-end" }, bellButton(), el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount })));
   }
   // The account panel also shows which build of the Sheet's script is answering.
   function openAccount() {
@@ -482,6 +484,7 @@
     }
     return el("div", { class: "row wrap" + (isBlue(item.area) ? " blue" : "") },
       el("div", { class: "grow" }, el("div", { class: "title", text: item.title }), el("div", { class: "small quiet", text: item.who + " · " + withHeb(niceDate(item.date, { weekday: "long" }), item.date) })),
+      item.task && !isMine(item) ? bellFor(item.task, item.title, item.owner, item.who) : null,
       el("div", { class: "btn-row" },
         el("button", { class: "btn small-btn" + (item.suggest === "tomorrow" ? " main-action" : ""), type: "button", text: t("tomorrow"), click: function () { choose("tomorrow"); } }),
         el("button", { class: "btn small-btn" + (item.suggest === "week" ? " main-action" : ""), type: "button", text: t("next_week"), click: function () { choose("week"); } })));
@@ -596,6 +599,7 @@
     return [
       header(date, greeting(), true),
       el("main", { class: "main" + (S.me.role === "admin" ? " with-nav" : "") },
+        pinLines(),
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
         S.me.role === "member" ? offersCard() : null,
         S.span === "today" ? menuCard() : null,
@@ -605,6 +609,100 @@
         S.day ? (S.span === "today" ? todayCards() : weekCards()) : null,
         S.day ? othersCard() : null,
         staffWork())
+    ];
+  }
+
+  // ---- notices (owner, December 29, 2026; build 45): an admin tells a person about a task, or pins a word to the top of their day.
+  function bellButton() {
+    return S.me.role === "admin" ? el("button", { class: "bell", type: "button", "aria-label": t("notifications"), click: function () {
+      S.note = ""; S.form = { to: "", text: "" }; S.sheet = { kind: "notify" }; render(); look([["notices"]], true).catch(never);
+    } }, icon(ICONS.bell, 22)) : null;
+  }
+  function bellFor(id, title, owner, name) {
+    return el("button", { class: "tick bell-row", type: "button", "aria-label": t("notify_named", { name: name, title: title }), click: function () {
+      S.note = ""; S.form = { to: owner, text: "" }; S.sheet = { kind: "notify", task: id, title: title, name: name }; render(); look([["notices"]], true).catch(never);
+    } }, icon(ICONS.bell, 20));
+  }
+  /** The person has seen a notice, or has done what it asks: it leaves the screen at once. */
+  function answerNotice(n, done) {
+    S.notices.mine = S.notices.mine.filter(function (x) { return done && n.row ? x.row !== n.row : x.id !== n.id; });
+    if (done && n.row && S.day) S.day.tasks.forEach(function (x) { if (x.id === n.row) x.status = "done"; });
+    render();
+    (done && n.row ? api("done", { id: n.row, done: true }) : api("noticeSeen", { id: n.id })).then(function (j) { if (!j.ok) loadDay(); }).catch(function () { loadDay(); });
+  }
+  function pinLines() {
+    var list = ((S.notices && S.notices.mine) || []).filter(function (n) { return n.kind === "pin"; });
+    return list.length ? el("div", { class: "pins span" }, list.map(function (n) {
+      var words = [n.title, n.text].filter(String).join(": ");
+      return el("div", { class: "pin" }, icon(ICONS.pin, 17), el("span", { class: "grow", text: words }),
+        el("button", { class: "tick", type: "button", "aria-label": t("mark_done", { title: words }), click: function () { answerNotice(n, true); } }, checkCircle(false)));
+    })) : null;
+  }
+  // A notice comes up over whatever screen the person is on, and stays until it is tapped. It is kept outside the drawn screen, so that a redraw does not make it jump.
+  var noteBox = el("div", { class: "notices", "aria-live": "assertive" }), noteShown = "";
+  document.body.appendChild(noteBox);
+  function drawNotices() {
+    var list = S.screen === "home" && S.me && S.notices ? S.notices.mine.filter(function (n) { return n.kind === "notify"; }).slice(0, 3) : [];
+    var key = JSON.stringify([S.lang, list]);
+    if (key === noteShown) return;
+    noteShown = key; noteBox.textContent = "";
+    list.forEach(function (n) {
+      noteBox.appendChild(el("div", { class: "notice", role: "group", "aria-label": t("notification") },
+        el("div", { class: "notice-top" }, icon(ICONS.bell, 20), el("span", { text: n.from || t("app") })),
+        n.title ? el("div", { class: "notice-title", text: n.title }) : null,
+        n.text ? el("div", { class: n.title ? "notice-text" : "notice-title", text: n.text }) : null,
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn small-btn" + (n.row ? "" : " main-action"), type: "button", text: t("got_it"), click: function () { answerNotice(n, false); } }),
+          n.row ? el("button", { class: "btn small-btn main-action", type: "button", text: t("its_done"), click: function () { answerNotice(n, true); } }) : null)));
+    });
+  }
+  function noticeWhen(at) {
+    var p = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d)$/.exec(at || "");
+    if (!p) return "";
+    if (S.notices && p[1] !== S.notices.today) return niceDate(p[1], { month: "short", day: "numeric" });
+    return (+p[2] % 12 || 12) + ":" + p[3] + (+p[2] < 12 ? " am" : " pm");
+  }
+  // While the app is open it looks for new notices every 45 seconds, and at once when it is brought back to the front.
+  function lookForNotices(list) { if (S.screen === "home" && S.me && document.visibilityState === "visible" && !S.sheet && rec.state !== "recording") look(list, true).catch(never); }
+  setInterval(function () { lookForNotices([["notices"]]); }, 45000);
+  document.addEventListener("visibilitychange", function () {
+    if (S.me) lookForNotices(lookedAt.day && Date.now() - lookedAt.day.at > 60000 ? dayLooks(S.me.role) : [["notices"]]);
+  });
+  function notifyBody(sh) {
+    var nf = S.form, folk = ((S.library && S.library.people) || (S.day && S.day.people) || []), sent = ((S.notices && S.notices.sent) || []).filter(function (n) { return !sh.task || n.task === sh.task; });
+    var ready = nf.to && (sh.task || (nf.text || "").trim());
+    var send = function (kind) {
+      if (S.busy) return;
+      var name = sh.name || (folk.filter(function (x) { return x.id === nf.to; })[0] || {}).name || "";
+      S.busy = true; S.note = ""; render();
+      api("notify", { to: nf.to, kind: kind, task: sh.task || "", text: nf.text || "" }).then(function (j) {
+        S.busy = false;
+        if (!j.ok) { S.note = errorText(j); return render(); }
+        S.notices = j;
+        if (S.sheet === sh && sh.task) { S.sheet = null; S.form = {}; } else if (S.sheet === sh) S.form = { to: nf.to, text: "" };
+        render(); toast(t(kind === "pin" ? "pinned_for" : "sent_to", { name: name }));
+      }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
+    };
+    return [
+      el("h2", { text: sh.task ? sh.title : t("notifications") }),
+      sh.task ? el("div", { class: "small quiet", text: sh.name }) : pills(folk.map(function (x) { return [x.id, x.name]; }), nf.to, function (id) { nf.to = id; render(); }),
+      el("input", { id: "notice-text", type: "text", maxlength: "200", autocomplete: "off", "aria-label": t("message"), placeholder: t("message"), value: nf.text || "", input: function (e) {
+        var had = !!(nf.text || "").trim(); nf.text = e.target.value; if (!sh.task && had !== !!nf.text.trim()) render();
+      } }),
+      el("div", { class: "note", role: "status", text: S.note }),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn", type: "button", disabled: S.busy || !ready, click: function () { send("pin"); } }, icon(ICONS.pin, 18), el("span", { text: t("pin_on_top") })),
+        el("button", { class: "btn main-action", type: "button", disabled: S.busy || !ready || nf.to === S.me.id, click: function () { send("notify"); } }, icon(ICONS.bell, 18), el("span", { text: t("notify") }))),
+      sent.length ? el("div", { class: "sent" }, sent.map(function (n) {
+        var words = [n.title, n.text].filter(String).join(": ");
+        return el("div", { class: "row" }, icon(ICONS[n.kind === "pin" ? "pin" : "bell"], 17),
+          el("div", { class: "grow" }, el("div", { class: "side", text: sh.task ? n.text || n.name : words }), el("div", { class: "small quiet", text: [sh.task && !n.text ? "" : n.name, noticeWhen(n.at), n.seen ? t("seen_at", { at: noticeWhen(n.seen) }) : t("not_seen")].filter(String).join(" · ") })),
+          el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: words }), click: function () {
+            S.notices.sent = S.notices.sent.filter(function (x) { return x !== n; }); render();
+            api("noticeOff", { id: n.id }).then(function (j) { if (j.ok) { S.notices = j; render(); } }).catch(never);
+          } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)));
+      })) : null,
+      el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })
     ];
   }
 
@@ -699,6 +797,7 @@
             return el("div", { class: "row" },
               el("div", { class: "grow" }, el("div", { class: "title", text: title }),
                 el("div", { class: "small quiet", text: sub })),
+              x.active && x.owner !== S.me.id && personName(x.owner) ? bellFor(x.id, title, x.owner, personName(x.owner)) : null,
               el("button", { class: "btn small-btn", type: "button", "aria-label": title, click: function () { openTask(x, false); } }, icon(["M5 12h.01", "M12 12h.01", "M19 12h.01"], 22)));
           })));
       });
@@ -2227,7 +2326,7 @@
     return el("div", { class: "topbar" },
       el("div", { class: "brand" }, el("span", { class: "brand-mark" }, icon(ICONS.home, 22)), el("span", { text: t("app") })),
       admin ? el("nav", { class: "topnav", "aria-label": t("app") }, item("day", t("my_day")), item("kitchen", t("kitchen")), item("shop", t("shopping")), item("children", t("children")), item("more", t("more"))) : null,
-      el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount }));
+      el("div", { class: "head-end" }, bellButton(), el("button", { class: "avatar", type: "button", "aria-label": t("account"), text: (S.me.name || "?").charAt(0).toUpperCase(), click: openAccount })));
   }
   function nav() {
     function item(id, label, d) {
@@ -2301,6 +2400,7 @@
           el("button", { class: "btn main-action", type: "button", text: t("stay_as", { name: S.me.name }), click: closeSheet }))
       ];
     }
+    if (sh.kind === "notify") return notifyBody(sh);
     if (sh.kind === "send") {
       var others = ((S.day && S.day.people) || []).filter(function (x) { return x.id !== S.me.id; });
       var sf = S.form;
@@ -3432,6 +3532,7 @@
     if (active) { var again = document.getElementById(active); if (again && again.focus) again.focus(); }
     drawing = false;
     saveTyped();
+    drawNotices();
   }
 
   document.documentElement.lang = S.lang;
