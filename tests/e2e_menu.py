@@ -109,7 +109,8 @@ with sync_playwright() as p:
     expect(a.locator(".card.soon")).to_have_count(0); a.wait_for_timeout(5200); made = slow(0); assert made.count("many") == 2 and len(made) <= 6, made
     ok("the app and its tabs open at once with what they last showed; opening asks the back end twice, not once per screen")
     nav("My day"); a.wait_for_timeout(300); slow(1200); first = a.get_by_role("button", name="Mark done:").first; name = first.get_attribute("aria-label")
-    first.click(); nav("Kitchen"); nav("My day"); a.wait_for_timeout(200); expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); a.wait_for_timeout(4500); expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); slow(0)
+    first.click(); nav("Kitchen"); nav("My day"); a.wait_for_timeout(200); a.locator("section.done-fold button.fold").click()      # what is ticked waits in the Done card since build 46
+    expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); a.wait_for_timeout(4500); expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); slow(0)
     ok("a tick is not undone on the screen by an answer from before it")
     a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Sign out").click(); a.wait_for_timeout(1500); left = a.evaluate("Object.keys(localStorage).filter((k) => k.indexOf('bch_view_') === 0)"); assert left == [], left
     ok("signing out clears what the screens kept on the phone")

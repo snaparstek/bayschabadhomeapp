@@ -168,7 +168,16 @@ with sync_playwright() as p:
     a.get_by_role("navigation").get_by_role("button", name="My day").click()
     expect(a.get_by_text("0 of 2 done")).to_be_visible()
     a.get_by_role("button", name="Mark done: Take out the recycling").click()
-    expect(a.get_by_text("1 of 2 done")).to_be_visible(); shot(a, "14-my-day")
+    expect(a.get_by_text("1 of 2 done")).to_be_visible()
+    # what is ticked leaves the day (build 46): it waits in a closed Done card under the tasks, and can be unticked there
+    fold = a.locator("section.done-fold button.fold"); expect(fold).to_have_attribute("aria-expanded", "false")
+    expect(a.get_by_text("Take out the recycling")).to_have_count(0); shot(a, "14-my-day")
+    fold.click(); a.get_by_role("button", name="Mark not done: Take out the recycling").click(); expect(a.get_by_text("0 of 2 done")).to_be_visible()
+    expect(a.locator("section.done-fold")).to_have_count(0); expect(a.locator("section.card:not(.done-fold)").get_by_text("Take out the recycling")).to_be_visible()
+    a.get_by_role("button", name="Mark done: Take out the recycling").click(); expect(a.get_by_text("1 of 2 done")).to_be_visible()
+    a.locator("section.done-fold button.fold").click(); expect(a.locator("section.done-fold button.fold")).to_have_attribute("aria-expanded", "false")
+    expect(a.get_by_text("Take out the recycling")).to_have_count(0)
+    ok("a ticked task leaves the day for the closed Done card, and comes back when unticked")
     grill = a.locator(".row.task").filter(has_text="Clean the grill")
     expect(grill.locator("ul.steps").get_by_text("Scrape the grates")).to_be_visible(); expect(grill.locator(".tag", has_text="Urgent")).to_be_visible()
     ok("a task's steps show inside its card, and an urgent task is marked")
@@ -184,7 +193,15 @@ with sync_playwright() as p:
 
     m.reload(); expect(m.get_by_text("Barrer el porche")).to_be_visible(); expect(m.locator(".room", has_text="Porche")).to_be_visible(); expect(m.get_by_text("Devolver los libros")).to_be_visible()
     assert m.get_by_text("Sacar el reciclaje").count() == 0 and m.get_by_role("button", name="Enviar a otra persona").count() == 0
+    assert m.locator(".swipe").count() == 0, "a member's tasks cannot be swiped"
     ok("the member sees her own tasks in Spanish, and no way to send them")
+    # an admin swipes an open task to the left to give it to someone (build 46): the same panel as the arrow
+    box = a.locator(".row.task").filter(has_text="Fix the gate").bounding_box(); y = box["y"] + box["height"] / 2
+    a.mouse.move(box["x"] + 200, y); a.mouse.down(); a.mouse.move(box["x"] + 150, y, steps=4); a.mouse.move(box["x"] + 60, y, steps=6); shot(a, "16-swipe"); a.mouse.up()
+    expect(a.get_by_role("dialog").get_by_role("heading", name="Fix the gate")).to_be_visible(); expect(a.get_by_role("dialog").get_by_role("button", name="Rosa", exact=True)).to_be_visible()
+    a.get_by_role("dialog").get_by_role("button", name="Close", exact=True).last.click(); expect(a.get_by_role("dialog")).to_have_count(0)
+    a.mouse.move(box["x"] + 60, y); a.mouse.down(); a.mouse.move(box["x"] + 200, y, steps=8); a.mouse.up(); a.wait_for_timeout(150); expect(a.get_by_role("dialog")).to_have_count(0)
+    ok("an admin swipes a task to the left to give it to someone; a swipe to the right does nothing")
     a.get_by_role("button", name="Send to someone else: Call 2 Shabbos guests").click()
     a.get_by_role("dialog").get_by_role("button", name="Rosa", exact=True).click(); shot(a, "16-send")
     a.get_by_role("dialog").get_by_role("button", name="Send", exact=True).click()

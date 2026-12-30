@@ -449,14 +449,22 @@
   function checkCircle(done) {
     return el("span", { class: "circle" + (done ? " on" : "") }, done ? icon(["M5 12l4 4 10-10"], 14) : null);
   }
+  // What is ticked leaves My day (owner, December 29, 2026): it shows its tick for a moment, then waits in the closed Done card
+  // under the tasks, where it can be unticked. A routine comes back by itself on its next day.
+  var doneOpen = false;
+  function leftDay(task) { return task.status === "done" && !(task.fresh && Date.now() - task.fresh < 700); }
   function setDone(task, done) {
-    task.status = done ? "done" : "open"; render();                      // show it at once, then tell the back end
+    task.status = done ? "done" : "open";
+    task.fresh = done ? Date.now() : 0;
+    if (done) setTimeout(function () { if (S.screen === "home" && S.tab === "day" && !S.sheet && task.status === "done") render(); }, 750);
+    render();                                                            // show it at once, then tell the back end
     api("done", { id: task.id, done: done }).then(function (j) { if (!j.ok) loadDay(); }).catch(function () { loadDay(); });
   }
   function taskRow(task, withCategory) {
     var done = task.status === "done";
     var missed = task.status === "not done";
-    return el("div", { class: "row task" + (done ? " is-done" : "") + (missed ? " is-missed" : "") },
+    var give = S.me.role === "admin" && task.status === "open" ? function () { S.note = ""; S.form = { mode: "today" }; S.sheet = { kind: "send", task: task }; render(); } : null;
+    var row = el("div", { class: "row task" + (done ? " is-done" : "") + (missed ? " is-missed" : "") + (give ? " swipe-top" : "") },
       el("button", { class: "tick", type: "button", "aria-label": t(done ? "mark_not_done" : "mark_done", { title: task.title }), click: function () { setDone(task, !done); } }, checkCircle(done)),
       el("div", { class: "grow" }, el("div", { class: "title", text: task.title }),
         task.dish ? el("div", { class: "small quiet", text: forMeal(task.dish, task.date) }) : null,
@@ -465,7 +473,9 @@
       task.urgency === "urgent" ? el("span", { class: "tag", text: t("urgent") }) : null,
       (task.setups || []).length ? el("button", { class: "tick", type: "button", "aria-label": t("see_setup", { title: task.title }), click: function () { showSetups(task); } }, icon(["M4 8h3l2-3h6l2 3h3v11H4z", "M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"], 20)) : null,
       withCategory ? el("span", { class: "small quiet", text: t("cat_" + task.category) }) : null,
-      S.me.role === "admin" && task.status === "open" ? el("button", { class: "tick", type: "button", "aria-label": t("send_label", { title: task.title }), click: function () { S.note = ""; S.form = { mode: "today" }; S.sheet = { kind: "send", task: task }; render(); } }, icon(["M4 12h14", "M13 6l6 6-6 6"], 20)) : null);
+      give ? el("button", { class: "tick", type: "button", "aria-label": t("send_label", { title: task.title }), click: give }, icon(["M4 12h14", "M13 6l6 6-6 6"], 20)) : null);
+    // An admin swipes an open task to the left to give it to someone else (owner, December 29, 2026): the same panel as the arrow.
+    return give ? swipeBox(row, "", null, { go: give, icon: icon(ICONS.people, 18), text: t("swipe_give") }) : row;
   }
   // Which meal a preparation is for: "Supper, Tuesday: Schnitzel".
   function forMeal(d, date) { return mealName(d.meal) + (d.date === date ? "" : ", " + niceDate(d.date, { weekday: "long" })) + ": " + d.name; }
@@ -533,7 +543,7 @@
       return [el("div", { class: "room", text: r ? roomName(r) : t("no_room") }), list.filter(function (x) { return (x.room || "") === r; }).map(row)];
     });
   }
-  function byCategory(list) {
+  function byCategory(list, today) {
     var groups = [], byKey = {};
     list.forEach(function (x) {
       var key = x.area + "|" + x.category;
@@ -543,9 +553,10 @@
     groups.sort(function (g, h) { return (AREAS.indexOf(g.area) - AREAS.indexOf(h.area)) || (CATEGORIES.indexOf(g.category) - CATEGORIES.indexOf(h.category)); });
     return groups.map(function (g) {
       var n = g.tasks.filter(function (x) { return x.status === "done"; }).length;
-      return el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
+      var rows = today ? g.tasks.filter(function (x) { return !leftDay(x); }) : g.tasks;
+      return !rows.length ? null : el("section", { class: "card" + (isBlue(g.area) ? " blue" : "") },
         el("div", { class: "card-top" }, el("h2", { text: t("cat_" + g.category) }), el("span", { class: "chip", text: n + " / " + g.tasks.length })),
-        byRoom(g.tasks.slice().sort(function (a, b) { return (b.urgency === "urgent") - (a.urgency === "urgent"); }), function (x) { return taskRow(x, false); }));
+        byRoom(rows.slice().sort(function (a, b) { return (b.urgency === "urgent") - (a.urgency === "urgent"); }), function (x) { return taskRow(x, false); }));
     });
   }
   function sectionHead(key) { return el("h2", { class: "section-head span", text: t(key) }); }
@@ -562,9 +573,19 @@
         el("div", { class: "small strong", text: t("done_of", { a: done, b: dated.length }) }),
         el("div", { class: "bar" }, el("div", { class: "bar-in", "data-width": String(Math.round(done / dated.length * 100)) }))));
     }
-    if (routines.length) parts.push(sectionHead("routines"), byCategory(routines));
-    if (tasks.length) parts.push(sectionHead("tasks"), byCategory(tasks));
+    var still = function (x) { return !leftDay(x); };
+    if (routines.some(still)) parts.push(sectionHead("routines"), byCategory(routines, true));
+    if (tasks.some(still)) parts.push(sectionHead("tasks"), byCategory(tasks, true));
+    parts.push(doneCard(routines.concat(tasks).filter(leftDay)));
     return parts;
+  }
+  function doneCard(list) {
+    if (!list.length) return null;
+    return el("section", { class: "card done-fold span" },
+      el("button", { class: "card-top fold", type: "button", "aria-expanded": String(doneOpen), click: function () { doneOpen = !doneOpen; render(); } },
+        el("span", { class: "fold-title", text: t("done_fold") }),
+        el("span", { class: "fold-end" }, el("span", { class: "chip", text: String(list.length) }), icon([doneOpen ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"], 20))),
+      doneOpen ? list.map(function (x) { return taskRow(x, true); }) : null);
   }
   function weekCards() {
     var list = S.day.tasks.filter(function (x) { return x.list; });

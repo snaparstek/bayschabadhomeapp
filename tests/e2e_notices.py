@@ -45,7 +45,7 @@ with sync_playwright() as p:
     r.reload(); pin = r.locator(".pin"); expect(pin).to_have_text("ES Lock the back door"); expect(r.locator(".notice")).to_have_count(0); shot(r, "n7-pinned")
     assert pin.bounding_box()["y"] < r.locator(".seg").first.bounding_box()["y"] and pin.bounding_box()["height"] <= 50
     ok("a word pinned from the bell sits as one small line at the very top of the person's day")
-    pin.get_by_role("button").click(); expect(pin).to_have_count(0); r.reload(); expect(r.get_by_text("Trapear el piso")).to_be_visible(); expect(pin).to_have_count(0)
+    pin.get_by_role("button").click(); expect(pin).to_have_count(0); r.reload(); r.get_by_role("button", name="Hechas").click(); expect(r.get_by_text("Trapear el piso")).to_be_visible(); expect(pin).to_have_count(0)      # ticked, it waits in the Done card since build 46
     ok("tapped, it is gone, and stays gone")
     post(action="notify", session=D, to=g["me"]["id"], text="Call me when you can"); a.reload(); expect(a.locator(".notice")).to_contain_text("Call me when you can"); nav("Shopping"); expect(a.locator(".notice")).to_be_visible()
     a.locator(".notice").get_by_role("button", name="Got it").click(); expect(a.locator(".notice")).to_have_count(0); nav("My day"); a.reload(); expect(a.get_by_role("heading", name="Today")).to_be_visible(); a.wait_for_timeout(500); expect(a.locator(".notice")).to_have_count(0)
