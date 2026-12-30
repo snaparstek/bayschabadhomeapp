@@ -10,7 +10,7 @@ function firstAdmin(app, pin = '4821') {
   assert.strictEqual(r.ok, true, JSON.stringify(r));
   return r;
 }
-const fresh = () => load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } });
+const fresh = (options = {}) => load(Object.assign(options, { props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } }));
 
 test('a new house needs setup, and says nothing else', () => {
   const app = fresh();
@@ -261,6 +261,61 @@ test('feedback is saved under the signed-in admin\'s name, whatever the phone cl
   assert.strictEqual(app.sheets.Feedback.rows[1][1], 'First Admin');
   assert.strictEqual(app.sheets.Feedback.rows[1][6], 'new');
   assert.strictEqual(app.post({ action: 'feedback', passphrase: 'open sesame', audio: 'AAAA' }).error, 'signed_out', 'the old passphrase no longer sends feedback');
+});
+
+const JPEG = 'data:image/jpeg;base64,' + Buffer.from('a picture').toString('base64');
+const SOUND = Buffer.from('sound').toString('base64');
+
+test('a voice note and a picture go in together: the words said first, then the words in the picture', () => {
+  const app = fresh({ heard: 'Add these to the list' }); const admin = firstAdmin(app);
+  const r = app.post({ action: 'feedback', session: admin.session, screen: 'shop', mime: 'audio/mp4', audio: SOUND, image: JPEG });
+  assert.deepStrictEqual([r.ok, r.transcribed, r.read], [true, true, true]);
+  const note = app.sheets['Voice notes'].rows[1];
+  assert.strictEqual(note[4], 'Add these to the list\n\nFrom the picture:\nMilk 2\nChallah\nThe picture shows: a handwritten list.');
+  assert.strictEqual(note[6], 'yes'); assert.ok(note[3]); assert.ok(note[7]); assert.notStrictEqual(note[3], note[7]);
+  assert.strictEqual(app.sheets['Voice notes'].rows[0][7], 'picture file link');
+  assert.strictEqual(app.sheets.Feedback.rows.length, 2); assert.strictEqual(app.sheets.Feedback.rows[1][6], 'new');
+});
+
+test('a picture can be sent alone, and a picture that cannot be read still arrives', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  assert.strictEqual(app.post({ action: 'feedback', session: admin.session, image: JPEG }).read, true);
+  assert.strictEqual(app.sheets['Voice notes'].rows[1][3], '');
+  assert.strictEqual(app.sheets['Voice notes'].rows[1][4].indexOf('From the picture:'), 0);
+  const dark = fresh({ seen: '' }); const boss = firstAdmin(dark);
+  const r = dark.post({ action: 'feedback', session: boss.session, audio: SOUND, image: JPEG });
+  assert.deepStrictEqual([r.ok, r.transcribed, r.read], [true, true, false]);
+  assert.ok(dark.sheets['Voice notes'].rows[1][4].indexOf('could not be read') > 0);
+  assert.ok(dark.sheets['Voice notes'].rows[1][7]); assert.strictEqual(dark.sheets.Feedback.rows[1][6], 'new');
+});
+
+test('only a real picture from an admin is taken', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  assert.strictEqual(app.post({ action: 'feedback', session: admin.session, image: 'https://example.com/x.jpg' }).error, 'bad_photo');
+  assert.strictEqual(app.post({ action: 'feedback', session: admin.session }).error, 'no_audio');
+  assert.strictEqual(app.post({ action: 'feedback', session: member.session, image: JPEG }).ok, false);
+  assert.strictEqual(app.sheets.Feedback.rows.length, 1);
+});
+
+test('a recording that failed keeps its audio and gets its words later, beside the words of its picture', () => {
+  const options = { heard: '' }; const app = fresh(options); const admin = firstAdmin(app);
+  app.post({ action: 'feedback', session: admin.session, audio: SOUND, image: JPEG });
+  assert.ok(/^no: /.test(app.sheets['Voice notes'].rows[1][6]));
+  assert.strictEqual(app.ctx.deleteOldRecordings(), 0);
+  options.heard = 'Now it works';
+  assert.strictEqual(app.ctx.transcribePending(), 1);
+  assert.strictEqual(app.sheets['Voice notes'].rows[1][4].indexOf('Now it works\n\nFrom the picture:\nMilk 2'), 0);
+  assert.strictEqual(app.sheets['Voice notes'].rows[1][6], 'yes');
+});
+
+test('when the newer model refuses a request, a plainer one is tried, then the older model, and the Sheet says so', () => {
+  const plain = fresh({ refuses: (q) => !!q.reasoning_effort }); const one = firstAdmin(plain);
+  assert.strictEqual(plain.post({ action: 'feedback', session: one.session, image: JPEG }).read, true);
+  assert.strictEqual(plain.sheets['Voice notes'].rows[1][6], 'yes');
+  const app = fresh({ refuses: (q) => q.model === 'gpt-6-luna' }); const admin = firstAdmin(app);
+  assert.strictEqual(app.post({ action: 'feedback', session: admin.session, image: JPEG }).read, true);
+  assert.strictEqual(app.sheets['Voice notes'].rows[1][6], 'yes, with the older model');
 });
 
 test('a person typed into the Sheet by hand cannot sign in until an admin gives them a link', () => {

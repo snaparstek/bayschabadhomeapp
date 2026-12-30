@@ -78,6 +78,7 @@
     return svg;
   }
   var ICONS = {
+    picture: ["M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M3 16l5-5 5 5", "M12 15l3-3 6 6", "M15.5 8.5h.01"],
     mic: ["M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
     day: ["M4 7h16", "M4 12h16", "M4 17h10"],
     people: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20a6.5 6.5 0 0 1 13 0", "M16 4.5a3.5 3.5 0 0 1 0 6.5", "M18 14.5a6.5 6.5 0 0 1 3.5 5.5"],
@@ -857,11 +858,11 @@
     if (f.closing) out.push("", f.closing);
     return out.join("\n");
   }
-  // A photo for a setup, made smaller on the phone (longest side 1000 pixels) before it is sent.
-  function shrinkBig(file, done) {
+  // A photo for a setup, made smaller on the phone (longest side 1000 pixels, or the given size) before it is sent.
+  function shrinkBig(file, done, longest) {
     var img = new Image(), url = URL.createObjectURL(file);
     img.onload = function () {
-      var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement("canvas");
+      var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, (longest || 1000) / Math.max(w, h)), c = document.createElement("canvas");
       c.width = Math.round(w * k); c.height = Math.round(h * k);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url); done(c.toDataURL("image/jpeg", 0.8));
@@ -2913,7 +2914,8 @@
   }
 
   // ---- the round feedback button (admins): keeps recording while the person moves around the app
-  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback", store: "", doneText: "" };   // purpose: feedback about the app, a task said out loud, or a store's aisles
+  var rec = { recorder: null, chunks: [], stream: null, startedAt: 0, tick: null, state: "idle", blob: null, secs: 0, fab: null, pill: null, hide: null, purpose: "feedback", store: "", doneText: "",
+    side: null, add: null, thumb: null, send: null, pic: "", picking: false, waiting: null };   // purpose: feedback about the app, a task said out loud, or a store's aisles
   var AISLE_SECONDS = 600;    // walking a store takes longer than a note about the app
   var WALK_SECONDS = 900;     // a walk through the whole house, room by room (build 40)
   // The microphone stays open between recordings while the app is in front, so the iPhone does not ask again every time
@@ -2958,6 +2960,12 @@
     rec.pill.textContent = "";
     if (on) rec.pill.appendChild(el("span", { class: "dot" }));
     rec.pill.appendChild(document.createTextNode(label || ""));
+    var busy = rec.state === "sending", ours = !on || rec.purpose === "feedback";      // a picture goes with feedback, not with a task or an aisle said out loud
+    rec.add.hidden = !!rec.pic || busy || !ours;
+    rec.thumb.hidden = !rec.pic || !ours;
+    rec.thumb.disabled = busy;
+    if (rec.pic && rec.thumb.firstChild.getAttribute("src") !== rec.pic) rec.thumb.firstChild.setAttribute("src", rec.pic);
+    rec.send.hidden = !rec.pic || on || busy || rec.state === "failed";
   }
   function setRec(state) {
     rec.state = state; clearTimeout(rec.hide);
@@ -2979,7 +2987,9 @@
         if (document.visibilityState === "hidden") dropMic(); else keepMic();     // kept open for the next recording
         rec.secs = Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000));
         rec.blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
-        sendRec();
+        // Taking a picture can end the recording on an iPhone: wait for the picture, so the two still go together.
+        if (rec.picking && rec.purpose === "feedback") { setRec("sending"); rec.waiting = setTimeout(pickDone, 90000); }
+        else sendRec();
       };
       rec.recorder.start();
       rec.startedAt = Date.now();
@@ -2989,27 +2999,59 @@
   }
   function stopRec() { if (rec.recorder && rec.recorder.state !== "inactive") rec.recorder.stop(); }
   function sendRec() {
-    if (!rec.blob) return;
+    var pic = rec.purpose === "feedback" ? rec.pic : "";
+    if (!rec.blob && !pic) return;
     setRec("sending");
+    if (!rec.blob) return postRec("", pic);
     var reader = new FileReader();
-    reader.onloadend = function () {
-      var walk = rec.purpose === "walk", task = rec.purpose === "task" || walk, aisles = rec.purpose === "aisles";
-      api(task ? "sayTask" : (aisles ? "sayAisles" : "feedback"), { screen: S.tab, build: cfg.build || "", seconds: rec.secs, mime: rec.blob.type, audio: String(reader.result).split(",")[1], store: rec.store, walk: walk })
-        .then(function (j) {
-          if (j.ok && aisles) { rec.blob = null; S.shop = j; rec.doneText = t("aisles_heard", { a: j.aislesHeard || 0, n: j.placed || 0 }); setRec("sent"); render(); }
-          else if (j.ok) { rec.blob = null; rec.doneText = walk ? t("walk_heard", { n: j.added || 0 }) : ""; setRec("sent"); if (task) loadLibrary(); }
-          else if (j.error === "not_heard") { rec.blob = null; setRec("unheard"); }
-          else setRec("failed");
-        })
-        .catch(function () { setRec("failed"); });
-    };
+    reader.onloadend = function () { postRec(String(reader.result).split(",")[1], pic); };
     reader.readAsDataURL(rec.blob);
+  }
+  function postRec(audio, pic) {
+    var walk = rec.purpose === "walk", task = rec.purpose === "task" || walk, aisles = rec.purpose === "aisles";
+    var body = { screen: S.tab, build: cfg.build || "", seconds: rec.blob ? rec.secs : 0, mime: rec.blob ? rec.blob.type : "", audio: audio, store: rec.store, walk: walk };
+    if (pic) body.image = pic;
+    api(task ? "sayTask" : (aisles ? "sayAisles" : "feedback"), body)
+      .then(function (j) {
+        if (j.ok && aisles) { rec.blob = null; S.shop = j; rec.doneText = t("aisles_heard", { a: j.aislesHeard || 0, n: j.placed || 0 }); setRec("sent"); render(); }
+        else if (j.ok) { rec.blob = null; if (pic) rec.pic = ""; rec.doneText = walk ? t("walk_heard", { n: j.added || 0 }) : ""; setRec("sent"); if (task) loadLibrary(); }
+        else if (j.error === "not_heard") { rec.blob = null; setRec("unheard"); }
+        else setRec("failed");
+      })
+      .catch(function () { setRec("failed"); });
+  }
+  // The picture that goes with a voice note, or alone (owner, December 29, 2026). One chooser for the whole app,
+  // outside the drawn screen, so a redraw while the phone's camera is open does not lose the picture.
+  var picker = el("input", { id: "rec-file", class: "hidden-file", type: "file", accept: "image/*", tabindex: "-1", "aria-hidden": "true", change: function () {
+    var file = picker.files && picker.files[0];
+    picker.value = "";
+    if (!file) return pickDone();
+    shrinkBig(file, function (d) {
+      if (d) { rec.pic = d; if (rec.state === "sent") rec.state = "idle"; }
+      else if (rec.state !== "recording") { rec.doneText = t("bad_photo"); if (!rec.waiting) setRec("sent"); }
+      pickDone();
+    }, 1800);
+  } });
+  picker.addEventListener("cancel", pickDone);
+  document.body.appendChild(picker);
+  function pickDone() {
+    rec.picking = false;
+    if (rec.waiting) { clearTimeout(rec.waiting); rec.waiting = null; sendRec(); }
+    else paintRec();
   }
   function recParts() {
     rec.pill = el("button", { class: "rec-pill", type: "button", hidden: true, click: sendRec });
-    rec.fab = el("button", { class: "fab", type: "button", click: function () { rec.state === "recording" ? stopRec() : (rec.state === "sending" ? null : startRec()); } }, icon(ICONS.mic, 26));
+    rec.add = el("button", { class: "rec-add", type: "button", "aria-label": t("add_picture"), click: function () { rec.picking = true; picker.click(); } }, icon(ICONS.picture, 22));
+    rec.thumb = el("button", { class: "rec-thumb", type: "button", "aria-label": t("remove_picture"), click: function () {
+      rec.pic = "";
+      if (rec.state === "failed" && !rec.blob) rec.state = "idle";
+      paintRec();
+    } }, el("img", { alt: "" }), el("span", { class: "rec-x" }, icon(["M6 6l12 12", "M18 6L6 18"], 12)));
+    rec.send = el("button", { class: "rec-send", type: "button", text: t("send"), click: function () { rec.purpose = "feedback"; rec.blob = null; sendRec(); } });
+    rec.side = el("div", { class: "rec-side" }, rec.pill, rec.add, rec.thumb, rec.send);
+    rec.fab = el("button", { class: "fab", type: "button", click: function () { rec.picking = false; rec.state === "recording" ? stopRec() : (rec.state === "sending" ? null : startRec()); } }, icon(ICONS.mic, 26));
     paintRec();
-    return [rec.pill, rec.fab];
+    return [rec.side, rec.fab];
   }
 
   // ---- drawing

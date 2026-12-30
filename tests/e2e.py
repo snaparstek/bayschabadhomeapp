@@ -280,10 +280,33 @@ with sync_playwright() as p:
     expect(a.get_by_text("Recording")).to_be_visible(); shot(a, "10-recording")
     go_people(a)
     expect(a.get_by_text("Recording")).to_be_visible(); ok("recording carries on while moving to another screen")
-    a.wait_for_timeout(1200); a.get_by_role("button", name="Stop recording").click()
+    a.wait_for_timeout(1200); a.get_by_role("button", name="Stop recording").click(force=True)
     expect(a.get_by_text("Sent", exact=True)).to_be_visible()
     rows = state()["feedback"]; assert len(rows) == before + 1 and rows[-1][1] == "Dov" and rows[-1][6] == "new", rows[-1]
     ok("a recording from the round button is saved as new feedback under the admin's name")
+
+    # --- the beat while recording, and a picture sent with a voice note (build 41)
+    fab = a.locator(".fab"); beat = lambda name: expect(fab).to_have_css("animation-name", name)
+    beat("none")
+    add = a.get_by_role("button", name="Add a picture"); gone = a.get_by_role("button", name="Remove the picture"); send = a.get_by_role("button", name="Send", exact=True)
+    expect(add).to_be_visible(); expect(send).to_have_count(0); shot(a, "10a-round-button")
+    fab.click(); expect(a.get_by_text("Recording")).to_be_visible(); beat("rec-pulse")
+    a.locator("#rec-file").set_input_files("docs/home-icon-512.png"); expect(gone).to_be_visible(); expect(add).to_have_count(0); shot(a, "10b-recording-with-picture")
+    sizes = a.evaluate("() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const f = r('.fab'), s = r('.rec-side'); return [s.right <= f.left, s.left >= 0]; }"); assert sizes == [True, True], sizes
+    go_people(a); expect(gone).to_be_visible(); beat("rec-pulse")
+    before = len(state()["feedback"]); a.wait_for_timeout(1100); a.get_by_role("button", name="Stop recording").click(force=True); expect(a.get_by_text("Sent", exact=True)).to_be_visible()
+    now = state(); assert len(now["feedback"]) == before + 1, "one send, one row"
+    note = now["notes"][-1]; assert note[3] and note[7] and note[4].startswith("test words") and "From the picture:" in note[4], note
+    expect(gone).to_have_count(0); beat("none"); ok("the round button beats while recording; a voice note and a picture go in one send, spoken words first")
+    a.locator("#rec-file").set_input_files("docs/home-icon-512.png"); expect(send).to_be_visible(); shot(a, "10c-picture-ready")
+    gone.click(); expect(add).to_be_visible(); expect(send).to_have_count(0)
+    a.locator("#rec-file").set_input_files("docs/home-icon-512.png"); expect(send).to_be_visible()
+    a.route("http://localhost:8791/**", lambda r: r.abort()); send.click(); expect(a.get_by_text("Not sent. Try again")).to_be_visible(); expect(gone).to_be_visible()
+    a.unroute("http://localhost:8791/**"); a.get_by_text("Not sent. Try again").click(); expect(a.get_by_text("Sent", exact=True)).to_be_visible(); note = state()["notes"][-1]; assert not note[3] and note[7] and note[4].startswith("From the picture:"), note
+    errors[:] = [e for e in errors if "ERR_FAILED" not in e]      # the send that was made to fail
+    ok("a picture can be taken off again, or sent alone; when sending fails it stays, and one tap sends it again")
+    a.emulate_media(reduced_motion="reduce"); fab.click(); expect(a.get_by_text("Recording")).to_be_visible(); beat("rec-fade")
+    a.wait_for_timeout(1100); fab.click(force=True); expect(a.get_by_text("Sent", exact=True)).to_be_visible(); a.emulate_media(reduced_motion="no-preference")
 
     # --- a new link shuts the old one
     a.get_by_role("button", name="Rosa", exact=True).click()
@@ -366,7 +389,7 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Stores", exact=True).click(); a.get_by_role("button", name="Bingo", exact=True).click()
     a.evaluate("() => { window.__mics = 0; const g = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = (c) => { window.__mics++; return g(c); }; }")
     a.locator(".sheet").get_by_role("button", name="Say the aisles").click(); expect(a.locator(".sheet").get_by_role("button", name="Stop recording")).to_be_visible()
-    a.wait_for_timeout(1200); a.locator(".sheet").get_by_role("button", name="Stop recording").click()
+    a.wait_for_timeout(1200); a.locator(".sheet").get_by_role("button", name="Stop recording").click(force=True)
     expect(a.get_by_text("2 aisles · 2 products placed")).to_be_visible(timeout=15000)
     expect(a.locator(".sheet").get_by_text("Aisle 1 - Produce · Aisle 2 - Dairy")).to_be_visible()
     a.get_by_role("button", name="Close", exact=True).first.click()
@@ -381,7 +404,7 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Close", exact=True).first.click(); expect(card.locator(".room").filter(has_text="Aisle 7 - Baking")).to_be_visible()
     ok("aisles: said out loud in a store, the list there is grouped by aisle, and an aisle can be changed while shopping")
 
-    card.get_by_role("button", name="Say the aisles").click(); a.wait_for_timeout(800); card.get_by_role("button", name="Stop recording").click()
+    card.get_by_role("button", name="Say the aisles").click(); a.wait_for_timeout(800); card.get_by_role("button", name="Stop recording").click(force=True)
     expect(a.get_by_text("aisles ·").first).to_be_visible(timeout=15000)
     assert a.evaluate("window.__mics") < 2, "the microphone was asked for at most once for two recordings"
     a.locator(".pills.tiny").get_by_role("button", name="All", exact=True).click()

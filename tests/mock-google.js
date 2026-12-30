@@ -66,7 +66,7 @@ function load(options = {}) {
       createFolder: () => ({ getId: () => 'folder' }),
       getFolderById: () => ({
         createFile(blob) {
-          const f = { blob, description: '', getId: () => String(files.indexOf(f)), getUrl: () => 'https://drive.example/file/d/' + files.length + '/view', getBlob: () => blob, setDescription(d) { f.description = d; }, getDescription: () => f.description, getDateCreated: () => new Date(), setTrashed() {} };
+          const f = { blob, description: '', getId: () => String(files.indexOf(f)), getUrl: () => 'https://drive.example/file/d/' + files.indexOf(f) + '/view', getBlob: () => blob, setDescription(d) { f.description = d; }, getDescription: () => f.description, getDateCreated: () => new Date(), setTrashed() {} };
           files.push(f); return f;
         }
       }),
@@ -76,8 +76,14 @@ function load(options = {}) {
       fetch(url, o) {
         fetched.push({ url, payload: o && o.payload });
         if (url.indexOf('chat/completions') > -1) {
+          const asked = JSON.parse(o.payload);
+          if (options.refuses && options.refuses(asked)) return { getResponseCode: () => 400, getContentText: () => JSON.stringify({ error: { message: 'not supported' } }) };
+          if (Array.isArray(asked.messages[1].content)) {   // a picture to read
+            const seen = options.seen === undefined ? 'Milk 2\nChallah\nThe picture shows: a handwritten list.' : options.seen;
+            return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: seen } }] }) };
+          }
           if (options.understood === 'error') return { getResponseCode: () => 500, getContentText: () => '{}' };
-          const rules = JSON.parse(o.payload).messages[0].content;
+          const rules = asked.messages[0].content;
           if (rules.indexOf('into aisles') > -1) {   // aisles said in a store: by default the first two products go in a first aisle
             const m = rules.match(/put in that aisle: (\[.*?\])\. Use only/);
             const listed = m ? JSON.parse(m[1]) : [];

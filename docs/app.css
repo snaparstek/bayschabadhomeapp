@@ -22,7 +22,7 @@ h1, h2 { font-family: var(--serif); font-weight: 600; margin: 0; }
 h1 { font-size: 30px; line-height: 1.15; margin-top: 4px; }
 .avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--accent); color: #FFFFFF; font-family: var(--serif); font-weight: 700; font-size: 17px; }
 .main { flex: 1; padding: 0 18px 20px; display: flex; flex-direction: column; gap: 12px; }
-.main.with-nav { padding-bottom: 96px; }
+.main.with-nav { padding-bottom: 164px; }     /* the last row can be scrolled clear of the round button and the picture button */
 
 .card { background: #FFFFFF; border: 1px solid var(--line); border-radius: 20px; padding: 12px 16px; }
 .card h2 { font-size: 19px; }
@@ -43,7 +43,6 @@ h1 { font-size: 30px; line-height: 1.15; margin-top: 4px; }
 .btn-row { display: flex; gap: 10px; }
 .btn-row > .btn { flex: 1; }
 .push-down { margin-top: auto; }
-.main.with-nav > .push-down { margin-right: 72px; width: auto; }   /* leaves room for the round button */
 
 .seg { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--chip); }
 .seg button { flex: 1; min-height: 44px; border-radius: 999px; border: 0; background: transparent; font-weight: 700; }
@@ -84,8 +83,30 @@ input[type="number"], input[type="time"] { width: 100%; height: 48px; border-rad
 
 /* the round feedback button, admins only */
 .fab { position: fixed; right: max(16px, calc(50% - 199px)); bottom: 92px; width: 58px; height: 58px; border-radius: 50%; border: 3px solid #FFFFFF; background: var(--accent); color: #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(31, 51, 40, .22); }
-.fab[aria-pressed="true"] { background: var(--tag); color: var(--tag-ink); border-color: #E6C65A; }
-.rec-pill { position: fixed; right: max(84px, calc(50% - 131px)); bottom: 101px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--accent); color: #FFFFFF; font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.fab[aria-pressed="true"] { background: var(--tag); color: var(--tag-ink); border-color: #E6C65A; animation: rec-pulse 1.5s ease-in-out infinite; }
+.btn[aria-pressed="true"].say, .btn[aria-pressed="true"].say-icon { animation: rec-ring 1.5s ease-in-out infinite; }
+/* the slow beat of a button that is recording */
+@keyframes rec-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(230, 198, 90, .75), 0 4px 14px rgba(31, 51, 40, .22); }
+  50% { transform: scale(1.08); box-shadow: 0 0 0 11px rgba(230, 198, 90, .28), 0 4px 14px rgba(31, 51, 40, .22); }
+}
+@keyframes rec-ring { 0%, 100% { box-shadow: 0 0 0 0 rgba(230, 198, 90, .7); } 50% { box-shadow: 0 0 0 5px rgba(230, 198, 90, .3); } }
+@keyframes rec-fade { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+@media (prefers-reduced-motion: reduce) {
+  .fab[aria-pressed="true"], .btn[aria-pressed="true"].say, .btn[aria-pressed="true"].say-icon { animation-name: rec-fade; }
+}
+/* beside the round button: what it is doing, and the picture that goes with the voice note */
+.rec-side { position: fixed; right: max(88px, calc(50% - 127px)); bottom: 97px; height: 48px; display: flex; align-items: center; gap: 10px; }
+.rec-side > [hidden] { display: none; }
+.rec-add { width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid var(--rule); background: #FFFFFF; color: var(--accent); display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(31, 51, 40, .16); }
+.rec-thumb { position: relative; width: 48px; height: 48px; padding: 0; border-radius: 12px; border: 2px solid var(--accent); background: #FFFFFF; box-shadow: 0 3px 10px rgba(31, 51, 40, .16); }
+.rec-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block; }
+.rec-thumb:disabled { opacity: 1; }
+.rec-x { position: absolute; top: -9px; right: -9px; width: 22px; height: 22px; border-radius: 50%; background: #FFFFFF; border: 1.5px solid var(--accent); color: var(--accent); display: flex; align-items: center; justify-content: center; }
+.rec-thumb:disabled .rec-x { display: none; }
+.rec-send { min-height: 48px; padding: 0 18px; border-radius: 999px; border: 2px solid #FFFFFF; box-shadow: 0 3px 10px rgba(31, 51, 40, .2); background: var(--accent); color: #FFFFFF; font-size: 15px; font-weight: 700; }
+#rec-file { position: fixed; top: 0; left: 0; pointer-events: none; }
+.rec-pill { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--accent); color: #FFFFFF; font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
 .rec-pill[hidden] { display: none; }
 .rec-pill:disabled { opacity: 1; }
 .rec-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #E6C65A; }
@@ -154,7 +175,7 @@ input[type="date"] { width: 100%; height: 48px; border-radius: 14px; border: 1px
   .head .avatar { display: none; }
   h1 { font-size: 36px; }
   .eyebrow { font-size: 15px; }
-  .main, .main.with-nav { flex: none; width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 32px 48px; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-content: start; gap: 16px; }
+  .main, .main.with-nav { flex: none; width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 32px 112px; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-content: start; gap: 16px; }
   .main > .seg { grid-column: 1 / -1; max-width: 340px; }
   .main > .span { grid-column: 1 / -1; }
   .sheet .seg { max-width: 340px; }
@@ -164,7 +185,7 @@ input[type="date"] { width: 100%; height: 48px; border-radius: 14px; border: 1px
   .main.with-nav > .push-down { grid-column: 1 / -1; justify-self: start; margin: 0; width: auto; min-width: 240px; }
   .nav { display: none; }
   .fab { right: 32px; bottom: 32px; }
-  .rec-pill { right: 102px; bottom: 41px; }
+  .rec-side { right: 104px; bottom: 37px; }
   .veil { align-items: center; }
   .sheet { max-width: 460px; border-radius: 24px; padding: 22px 24px 24px; }
   .door { flex: 1; width: 100%; max-width: 440px; margin: 0 auto; justify-content: center; padding: 28px 26px; }

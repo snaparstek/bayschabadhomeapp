@@ -13,7 +13,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 http.createServer((req, res) => {   // the back end
   res.setHeader('Access-Control-Allow-Origin', '*');
-  if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, members: app.sheets.Members.rows, schedule: app.sheets.Schedule.rows, tasks: app.sheets.Tasks.rows }));
+  if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, notes: app.sheets['Voice notes'].rows, members: app.sheets.Members.rows, schedule: app.sheets.Schedule.rows, tasks: app.sheets.Tasks.rows }));
   if (req.url.startsWith('/__at?iso=')) { app.at(decodeURIComponent(req.url.slice(10))); return res.end('{}'); }   // the stand-in house's clock, for checks
   if (req.url === '/__rooms') {   // sample floors and rooms in the stand-in Rooms tab, for checks
     [['Top floor', 'Piso de arriba'], ["Girls' room", 'Cuarto de las niñas'], ['Main floor', 'Planta principal'], ['Kitchen', 'Cocina'], ['Dining room', 'Comedor'], ['Basement', 'Sótano']]

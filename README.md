@@ -63,7 +63,7 @@ Link keys, PINs and sessions are kept only as scrambled values in the Apps Scrip
 2. In the Sheet, open **Extensions**, then **Apps Script**.
 3. Replace the contents of `Code.gs` with the contents of `backend/Code.gs` from this repository, and save.
 4. Choose the function **setup** in the toolbar and press **Run**. Approve the permissions when asked. This creates every tab with its headers and a Drive folder called **Bays Chabad Home uploads**.
-5. Open **Project Settings**, then **Script properties**, and add a property named `PASSPHRASE` with a phrase of your choice, and one named `OPENAI_API_KEY` with an OpenAI API key. The key is used only to turn recordings into text.
+5. Open **Project Settings**, then **Script properties**, and add a property named `PASSPHRASE` with a phrase of your choice, and one named `OPENAI_API_KEY` with an OpenAI API key. The key is used to turn recordings into text, to sort what was said into tasks and aisles, and to read the writing in pictures sent with a voice note.
 6. Press **Deploy**, then **New deployment**, type **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Deploy and copy the web app URL.
 7. Give that URL to Claude. It goes into `docs/config.js` as `backendUrl`.
 
