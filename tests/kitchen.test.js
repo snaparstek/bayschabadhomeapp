@@ -6,20 +6,22 @@ let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
 const MON = '2026-12-14T15:00:00Z';   // Monday in New York; the week runs Sunday Dec 13 to Shabbos Dec 19
 
-function house() {
-  const app = load({ props: { PASSPHRASE: 'open sesame' } });
+function house(options = {}) {
+  const app = load(Object.assign(options, { props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test', UPLOADS_FOLDER_ID: 'f' } }));
   app.at(MON);
   const admin = app.post({ action: 'bootstrap', passphrase: 'open sesame', name: 'Admin One', pin: '4821', language: 'en' });
   const p = app.post({ action: 'addPerson', session: admin.session, name: 'Maria', role: 'member', language: 'es' });
   const maria = app.post({ action: 'setpin', key: p.key, pin: '7359' });
   const as = (who) => (action, data) => app.post(Object.assign({ action, session: who.session }, data));
-  const A = as(admin), M = as(maria);
+  const q = app.post({ action: 'addPerson', session: admin.session, name: 'Admin Two', role: 'admin', language: 'en' });
+  const two = app.post({ action: 'setpin', key: q.key, pin: '6180' });
+  const A = as(admin), M = as(maria), B = as(two), ids = { admin: admin.me.id, maria: maria.me.id, two: two.me.id };
   const ok = (r) => { assert.strictEqual(r.ok, true, JSON.stringify(r)); return r; };
   ok(A('saveStore', { name: 'Bingo', group: 'main' }));
   ok(A('saveStore', { name: 'Empire Kosher', group: 'meat' }));
   const carrots = ok(A('saveItem', { name: 'Carrots', store: 'Bingo', category: 'Produce', quantity: '1 bag' })).saved;
   const chicken = ok(A('saveItem', { name: 'Chicken', store: 'Empire Kosher', category: 'Meat and fish' })).saved;
-  return { app, A, M, ok, carrots, chicken };
+  return { app, A, B, M, ids, ok, carrots, chicken };
 }
 const line = (shop, item) => shop.list.find((r) => r.item === item);
 
@@ -120,6 +122,150 @@ test('staples: marked with how many to keep and where; her report on a staple is
   assert.strictEqual(rows[rows.length - 1][head.indexOf('source')], 'low report');
   assert.ok(ok(A('kitchen', {})).onList.indexOf(carrots) > -1, 'asked for counts as on the list');
   assert.strictEqual(ok(A('setStaple', { item: carrots, staple: false })).items.find((i) => i.id === carrots).staple, false);
+});
+
+// ---- the menu that comes round, preparation, pictures and groceries (build 29)
+const JPEG = 'data:image/jpeg;base64,' + Buffer.from('a picture').toString('base64');
+function rotation(options) {
+  const h = house(options), { A, ok, chicken } = h, ids = h.ids;
+  const dish = (name, course, meals, extra) => ok(A('saveDish', Object.assign({ name, course, meals }, extra))).saved;
+  h.burgers = dish('Hamburgers', 'main', ['supper'], { ingredients: [{ name: 'Ground beef', quantity: '2 lb' }], preps: [{ titleEn: 'Shape the burgers', titleEs: 'Formar las hamburguesas', days: 3, owners: [ids.maria] }] });
+  h.schnitzel = dish('Schnitzel', 'main', ['supper'], { ingredients: [{ item: chicken }], preps: [{ titleEn: 'Take the chicken out to defrost', days: 1, owners: [ids.admin, ids.two] }, { titleEn: 'Clean and cut the chicken', titleEs: 'Limpiar y cortar el pollo', days: 0, owners: [ids.maria] }] });
+  h.salmon = dish('Salmon', 'main', ['supper'], { ingredients: [{ name: 'Salmon' }] });
+  h.rice = dish('Rice', 'side', ['supper'], { ingredients: [{ name: 'Rice' }] });
+  h.potatoes = dish('Sweet potatoes', 'side', ['supper'], { ingredients: [{ name: 'Sweet potatoes' }], preps: [{ titleEn: 'Cut the sweet potatoes into squares', titleEs: 'Cortar las batatas en cuadritos', days: 0, owners: [ids.maria] }] });
+  // two week templates: A has burgers on Sunday and schnitzel with rice on Tuesday; B has salmon on Tuesday
+  const week = (name, lines) => {
+    lines.forEach(([d, m, x]) => ok(A('addToMenu', { date: d, meal: m, dish: x })));
+    const id = ok(A('saveTemplate', { week: '2026-12-13', name })).savedTemplate;
+    ok(A('kitchen', { week: '2026-12-13' })).menu.forEach((m) => ok(A('removeFromMenu', { id: m.id })));
+    return id;
+  };
+  h.weekA = week('Week 1', [['2026-12-13', 'supper', h.burgers], ['2026-12-15', 'supper', h.schnitzel], ['2026-12-15', 'supper', h.rice]]);
+  h.weekB = week('Week 2', [['2026-12-15', 'supper', h.salmon]]);
+  ok(A('setTurn', { id: h.weekA, on: true })); ok(A('setTurn', { id: h.weekB, on: true }));
+  return h;
+}
+const names = (view) => { const by = {}; view.dishes.forEach((d) => { by[d.id] = d.name; }); return view.menu.map((m) => m.date.slice(5) + ' ' + by[m.dish] + (m.proposed ? '?' : '')).sort(); };
+
+test('two week templates come round every two weeks, laid out by themselves and waiting for a yes', () => {
+  const { app, A, ok } = rotation();
+  assert.deepStrictEqual(names(ok(A('kitchen', { week: '2026-12-13' }))), [], 'the rotation starts next week');
+  assert.deepStrictEqual(names(ok(A('kitchen', { week: '2026-12-20' }))), ['12-20 Hamburgers?', '12-22 Rice?', '12-22 Schnitzel?']);
+  assert.strictEqual(ok(A('shop', {})).list.length, 0, 'nothing is on the list before the yes');
+  app.at('2026-12-21T15:00:00Z'); assert.deepStrictEqual(names(ok(A('kitchen', { week: '2026-12-27' }))), ['12-29 Salmon?']);
+  app.at('2026-12-28T15:00:00Z'); assert.deepStrictEqual(names(ok(A('kitchen', { week: '2027-01-03' }))), ['01-03 Hamburgers?', '01-05 Rice?', '01-05 Schnitzel?']);
+  assert.strictEqual(names(ok(A('kitchen', { week: '2027-01-03' }))).length, 3, 'once only');
+});
+
+test('the yes puts what the dishes need on the list; a swap changes the list with it', () => {
+  const { A, ok, chicken, salmon, schnitzel } = rotation();
+  const k = ok(A('kitchen', { week: '2026-12-20' })), name = (id) => k.items.find((x) => x.id === id).name;
+  const added = ok(A('confirmMenu', { week: '2026-12-20' })).added.map(name).sort();
+  assert.deepStrictEqual(added, ['Chicken', 'Ground beef', 'Rice']);
+  assert.strictEqual(A('confirmMenu', { week: '2026-12-20' }).error, 'empty_menu');
+  const row = ok(A('kitchen', { week: '2026-12-20' })).menu.find((m) => m.dish === schnitzel);
+  const after = ok(A('swapMenu', { id: row.id, dish: salmon }));
+  assert.deepStrictEqual(names(after), ['12-20 Hamburgers', '12-22 Rice', '12-22 Salmon']);
+  const list = ok(A('shop', {})).list.map((r) => name(r.item)).sort();
+  assert.deepStrictEqual(list, ['Ground beef', 'Rice', 'Salmon'], 'the chicken left with the schnitzel');
+  assert.ok(!list.includes(name(chicken)));
+});
+
+test('a swap or an added side before the yes changes the menu only', () => {
+  const { A, ok, salmon, schnitzel, potatoes } = rotation();
+  const row = ok(A('kitchen', { week: '2026-12-20' })).menu.find((m) => m.dish === schnitzel);
+  ok(A('swapMenu', { id: row.id, dish: salmon }));
+  assert.deepStrictEqual(names(ok(A('addToMenu', { date: '2026-12-22', meal: 'supper', dish: potatoes, week: '2026-12-20' }))), ['12-20 Hamburgers?', '12-22 Rice?', '12-22 Salmon?', '12-22 Sweet potatoes?']);
+  assert.strictEqual(ok(A('shop', {})).list.length, 0);
+});
+
+test('another week template takes the place of a week that still waits', () => {
+  const { A, ok, weekB } = rotation();
+  assert.deepStrictEqual(names(ok(A('useTemplate', { id: weekB, week: '2026-12-20' }))), ['12-22 Salmon?']);
+});
+
+test('preparation comes up by itself: Sunday\'s before the yes, the rest after it, each on its person\'s day', () => {
+  const { app, A, B, M, ok } = rotation();
+  app.at('2026-12-17T15:00:00Z');                                              // Thursday; Sunday's burgers are shaped today
+  ok(A('day', {}));
+  const maria = () => ok(M('day', {})).tasks.map((x) => x.date.slice(5) + ' ' + x.title);
+  assert.deepStrictEqual(maria(), ['12-17 Formar las hamburguesas']);
+  assert.deepStrictEqual(ok(M('day', {})).tasks[0].dish, { name: 'Hamburgers', date: '2026-12-20', meal: 'supper' });
+  ok(A('confirmMenu', { week: '2026-12-20' }));
+  app.at('2026-12-20T15:00:00Z');
+  assert.deepStrictEqual(maria(), ['12-22 Limpiar y cortar el pollo']);
+  const mine = (who) => ok(who('day', {})).tasks.map((x) => x.date.slice(5) + ' ' + x.title);
+  assert.deepStrictEqual(mine(A), ['12-21 Take the chicken out to defrost']); assert.deepStrictEqual(mine(B), mine(A));
+  assert.deepStrictEqual(ok(A('day', {})).tasks[0].products.map((x) => x.name), ['Chicken'], 'the product it speaks of is shown with it');
+  const row = ok(A('day', {})).tasks[0]; ok(A('done', { id: row.id, done: true }));
+  assert.strictEqual(ok(B('day', {})).tasks[0].status, 'done', 'one tick finishes it for both');
+  assert.strictEqual(ok(A('tasks', {})).tasks.length, 0, 'preparation is kept with the dish, not in the task library');
+});
+
+test('a dish that is swapped off takes its open preparation with it, and a day off moves it to the day before', () => {
+  const { app, A, M, ok, schnitzel, potatoes, salmon, ids } = rotation();
+  app.at('2026-12-18T15:00:00Z'); ok(A('kitchen', {})); ok(A('confirmMenu', { week: '2026-12-20' }));
+  assert.deepStrictEqual(ok(M('day', {})).tasks.map((x) => x.date.slice(5) + ' ' + x.title), ['12-18 Formar las hamburguesas'], 'Thursday has passed: on Friday, before the supper');
+  app.at('2026-12-20T15:00:00Z');
+  const maria = () => ok(M('day', {})).tasks.map((x) => x.date.slice(5) + ' ' + x.title);
+  assert.deepStrictEqual(maria(), ['12-22 Limpiar y cortar el pollo']);
+  const row = ok(A('kitchen', { week: '2026-12-20' })).menu.find((m) => m.dish === schnitzel);
+  ok(A('swapMenu', { id: row.id, dish: salmon }));
+  assert.deepStrictEqual(maria(), []);
+  ok(A('addTimeOff', { member: ids.maria, from: '2026-12-23', to: '2026-12-23', type: 'vacation', paid: true }));
+  ok(A('addToMenu', { date: '2026-12-23', meal: 'supper', dish: potatoes }));
+  assert.deepStrictEqual(maria(), ['12-22 Cortar las batatas en cuadritos']);
+});
+
+test('My day shows today\'s meals and tomorrow\'s supper once the menu is confirmed, and asks when it is not', () => {
+  const { app, A, B, M, ok, ids } = rotation();
+  assert.strictEqual(ok(A('day', {})).menu.ask, '', 'on Monday next week is not asked about yet');
+  app.at('2026-12-16T15:00:00Z');
+  assert.strictEqual(ok(A('day', {})).menu.ask, '2026-12-20'); assert.strictEqual(ok(M('day', {})).menu, undefined);
+  ok(A('confirmMenu', { week: '2026-12-20' }));
+  app.at('2026-12-21T15:00:00Z');
+  const menu = ok(A('day', {})).menu;
+  assert.deepStrictEqual([menu.today, menu.tomorrow.map((x) => x.name).sort(), menu.ask], [[], ['Rice', 'Schnitzel'], '']);
+  app.sheets.Settings.appendRow(['menu shown to', ids.admin]);
+  assert.ok(ok(A('day', {})).menu); assert.ok(!ok(B('day', {})).menu, 'only whoever has the menu sees it');
+});
+
+test('what a dish needs is a staple; a dish keeps its preparation when it is saved without it', () => {
+  const { A, ok, schnitzel, chicken } = rotation();
+  assert.strictEqual(ok(A('kitchen', {})).items.find((x) => x.id === chicken).staple, true);
+  const d = ok(A('saveDish', { id: schnitzel, name: 'Schnitzel' })).dishes.find((x) => x.id === schnitzel);
+  assert.strictEqual(d.preps.length, 2);
+  const e = ok(A('saveDish', { id: schnitzel, name: 'Schnitzel', preps: d.preps.slice(0, 1) })).dishes.find((x) => x.id === schnitzel);
+  assert.deepStrictEqual(e.preps.map((x) => x.titleEn), ['Take the chicken out to defrost']);
+  assert.strictEqual(A('saveDish', { id: schnitzel, name: 'Schnitzel', preps: [{ titleEn: 'x', days: 1, owners: ['nobody'] }] }).error, 'bad_prep');
+});
+
+test('a product has a picture, kept apart from the lists; members can see it but not change it', () => {
+  const { A, M, ok, chicken } = house();
+  const v = ok(A('savePicture', { item: chicken, picture: JPEG })).pic;
+  assert.ok(v); assert.strictEqual(ok(A('shop', {})).items.find((x) => x.id === chicken).pic, v);
+  assert.strictEqual(ok(M('pictures', { ids: [chicken] })).pictures[chicken], JPEG);
+  assert.strictEqual(M('savePicture', { item: chicken, picture: '' }).error, 'forbidden');
+  assert.strictEqual(A('savePicture', { item: chicken, picture: 'https://example.com/x.jpg' }).error, 'bad_photo');
+  ok(A('savePicture', { item: chicken, picture: '' }));
+  assert.strictEqual(ok(A('shop', {})).items.find((x) => x.id === chicken).pic, ''); assert.deepStrictEqual(ok(A('pictures', { ids: [chicken] })).pictures, {});
+});
+
+test('a picture of the groceries ticks off the list and tells the helper what to do, and it is remembered', () => {
+  const options = {}; const { app, A, M, ok, chicken, carrots } = house(options);
+  options.seen = JSON.stringify({ found: [{ id: carrots, name: '' }, { id: '', name: 'Corn chips' }, { id: 'made-up', name: 'chicken' }] });
+  ok(A('shopAdd', { item: carrots }));
+  const r = ok(A('readBought', { image: JPEG }));
+  assert.deepStrictEqual(r.found.map((f) => [f.item === carrots, f.item === chicken, f.name, f.onList]), [[true, false, 'Carrots', true], [false, false, 'Corn chips', false], [false, true, 'Chicken', false]]);
+  assert.strictEqual(r.helper, 'Maria'); assert.strictEqual(r.days[0], '2026-12-14');
+  assert.strictEqual(ok(A('shop', {})).list.length, 1, 'reading it changes nothing');
+  const done = ok(A('putAway', { date: r.days[1], items: [{ item: carrots, home: 'cut' }, { name: 'Corn chips', home: 'bag' }, { item: chicken, home: '' }] }));
+  assert.deepStrictEqual([done.bought, done.jobs], [1, 2]);
+  const tasks = ok(M('day', {})).tasks;
+  assert.deepStrictEqual(tasks.map((x) => [x.date, x.title, x.products.map((y) => y.name)]).sort(), [['2026-12-15', 'Lavar y cortar', ['Carrots']], ['2026-12-15', 'Poner en bolsitas para merienda', ['Corn chips']]]);
+  assert.strictEqual(ok(A('readBought', { image: JPEG })).found.find((f) => f.name === 'Corn chips').home, 'bag');
+  assert.strictEqual(M('readBought', { image: JPEG }).error, 'forbidden'); assert.strictEqual(A('putAway', { date: '2026-12-19', items: [{ item: carrots }] }).error, 'bad_date');
 });
 
 console.log(passed + ' checks passed');

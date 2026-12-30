@@ -78,6 +78,9 @@
     return svg;
   }
   var ICONS = {
+    swap: ["M7 4L3 8l4 4", "M3 8h14", "M17 12l4 4-4 4", "M21 16H7"],
+    round: ["M20 11a8 8 0 0 0-14.5-4L3 9", "M3 4v5h5", "M4 13a8 8 0 0 0 14.5 4L21 15", "M21 20v-5h-5"],
+    camera: ["M4 8h3l2-3h6l2 3h3v11H4z", "M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"],
     picture: ["M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M3 16l5-5 5 5", "M12 15l3-3 6 6", "M15.5 8.5h.01"],
     mic: ["M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
     day: ["M4 7h16", "M4 12h16", "M4 17h10"],
@@ -361,11 +364,20 @@
     return el("div", { class: "row task" + (done ? " is-done" : "") + (missed ? " is-missed" : "") },
       el("button", { class: "tick", type: "button", "aria-label": t(done ? "mark_not_done" : "mark_done", { title: task.title }), click: function () { setDone(task, !done); } }, checkCircle(done)),
       el("div", { class: "grow" }, el("div", { class: "title", text: task.title }),
+        task.dish ? el("div", { class: "small quiet", text: forMeal(task.dish, task.date) }) : null,
+        productsOf(task),
         (task.steps || []).length ? el("ul", { class: "steps" }, task.steps.map(function (x) { return el("li", { text: x }); })) : null),
       task.urgency === "urgent" ? el("span", { class: "tag", text: t("urgent") }) : null,
       (task.setups || []).length ? el("button", { class: "tick", type: "button", "aria-label": t("see_setup", { title: task.title }), click: function () { showSetups(task); } }, icon(["M4 8h3l2-3h6l2 3h3v11H4z", "M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"], 20)) : null,
       withCategory ? el("span", { class: "small quiet", text: t("cat_" + task.category) }) : null,
       S.me.role === "admin" && task.status === "open" ? el("button", { class: "tick", type: "button", "aria-label": t("send_label", { title: task.title }), click: function () { S.note = ""; S.form = { mode: "today" }; S.sheet = { kind: "send", task: task }; render(); } }, icon(["M4 12h14", "M13 6l6 6-6 6"], 20)) : null);
+  }
+  // Which meal a preparation is for: "Supper, Tuesday: Schnitzel".
+  function forMeal(d, date) { return mealName(d.meal) + (d.date === date ? "" : ", " + niceDate(d.date, { weekday: "long" })) + ": " + d.name; }
+  // The products a task is about: with their names when the task is a list of them, by their picture alone when its words name them.
+  function productsOf(task) {
+    var list = (task.products || []).filter(function (x) { return !task.dish || picOf(x); });
+    return list.length ? el("div", { class: "goods" }, list.map(function (x) { return el("span", { class: "good" }, pic(x), task.dish ? null : el("span", { text: x.name })); })) : null;
   }
   // My day is a person's own tasks (owner, December 27, 2026). What an admin left undone themselves is still asked about at the top;
   // what other people left undone waits under the admin's tasks, closed until it is tapped.
@@ -469,6 +481,22 @@
         mine.map(function (x) { return taskRow(x, true); }));
     }), list.length ? [sectionHead("tasks"), byCategory(list)] : null];
   }
+  // Today's meals and tomorrow's supper, for whoever has the menu, and the week's menu when it still waits for a yes (owner, December 29, 2026).
+  function menuCard() {
+    var v = S.day && S.day.menu;
+    if (!v || (!v.today.length && !v.tomorrow.length && !v.ask)) return null;
+    var lines = function (list) {
+      return MEALS.filter(function (m) { return list.some(function (x) { return x.meal === m; }); }).map(function (m) {
+        var mine = byCourse(list.filter(function (x) { return x.meal === m; }));
+        return el("div", { class: "row meal" }, el("div", { class: "grow" }, el("div", { class: "small quiet", text: mealName(m) }), el("div", { class: "title", text: mine.map(named).join(", ") })));
+      });
+    };
+    return el("section", { class: "card span" + (v.ask ? " attention" : "") },
+      el("div", { class: "card-top" }, el("h2", { text: t(v.today.length || v.tomorrow.length ? "on_the_menu" : "menu") })),
+      lines(v.today),
+      v.tomorrow.length ? [el("div", { class: "room", text: t("tomorrow") }), lines(v.tomorrow)] : null,
+      v.ask ? el("button", { class: "btn main-action wide", type: "button", text: t(v.askNext ? "confirm_next_week" : "confirm_this_week"), click: function () { S.kTab = "menu"; S.kWeek = v.ask; S.kitchen = null; goTab("kitchen"); } }) : null);
+  }
   function dayScreen() {
     var date = S.day ? withHeb(niceDate(S.day.today, { weekday: "long", month: "long", day: "numeric" }), S.day.today) : "";
     function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(S.span === id), text: label, click: function () { S.span = id; render(); } }); }
@@ -477,6 +505,7 @@
       el("main", { class: "main" + (S.me.role === "admin" ? " with-nav" : "") },
         el("div", { class: "seg" }, seg("today", t("today")), seg("week", t("this_week"))),
         S.me.role === "member" ? offersCard() : null,
+        S.span === "today" ? menuCard() : null,
         S.span === "today" ? starsCard() : null,
         S.span === "today" ? upcomingCard() : null,
         S.day ? notDoneCard() : null,
@@ -488,10 +517,10 @@
 
   // ---- the task library (admins)
   var AREAS = ["Home", "Family", "Bays Chabad"];
-  var CATEGORIES = ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade", "Appointment", "Gift", "Event", "Guests", "Menu", "Shopping"];
+  var CATEGORIES = ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade", "Appointment", "Gift", "Event", "Guests", "Outreach", "Menu", "Shopping"];
   var FREQUENCIES = ["daily", "weekly", "monthly", "quarterly", "yearly", "one-time"];
   // Categories sit in groups: each belongs to an area (owner, December 16, 2026). The area can still be changed on a task.
-  var GROUPS = { "Home": ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade"], "Family": ["Menu", "Shopping", "Appointment", "Gift"], "Bays Chabad": ["Guests", "Event"] };
+  var GROUPS = { "Home": ["Cleaning", "Organization", "Maintenance", "Fixing", "Upgrade"], "Family": ["Menu", "Shopping", "Appointment", "Gift"], "Bays Chabad": ["Guests", "Event", "Outreach"] };
   var AREA_OF = {};
   Object.keys(GROUPS).forEach(function (area) { GROUPS[area].forEach(function (c) { AREA_OF[c] = area; }); });
   var CUSTOM = /^every (\d{1,2}) (days|weeks|months)$/;
@@ -517,14 +546,14 @@
   function stepsText(n) { return n === 1 ? t("one_step") : t("n_steps", { n: n }); }
   // Set days of the week for a routine every week or every N weeks (owner, December 20, 2026). Shabbos is never a working day.
   var DAYS = ["sun", "mon", "tue", "wed", "thu", "fri"];
-  function onDays(f) { var m = CUSTOM.exec(f || ""); return f === "weekly" || !!(m && m[2] === "weeks"); }
+  function onDays(f) { var m = CUSTOM.exec(f || ""); return f === "weekly" || f === "monthly" || !!(m && m[2] !== "days"); }
   function dayShort(d) { return niceDate("2026-12-" + (20 + DAYS.indexOf(d)), { weekday: "short" }).replace(/\.$/, ""); }
   function freqText(f, days) {
     var m = CUSTOM.exec(f || ""), y = TIMES.exec(f || "");
     var base = y ? t("times_a_year", { n: y[1] }) : (m ? t("every_n", { n: m[1], unit: t("unit_" + m[2]).toLowerCase() }) : t("freq_" + f));
     if (!days || !days.length || !onDays(f)) return base;
     var names = days.map(dayShort).join(", ");
-    return m ? base + " · " + names : t("every") + " " + names;
+    return f === "weekly" ? t("every") + " " + names : base + " · " + names;
   }
   function loadLibrary() {
     return api("tasks").then(function (j) { if (j.ok) { S.library = j; render(); } }).catch(function () {});
@@ -870,6 +899,27 @@
     img.onerror = function () { URL.revokeObjectURL(url); done(""); };
     img.src = url;
   }
+  // Pictures of products (build 42): asked for once, a few at a time, and kept on the phone until the picture changes.
+  var pics = {}, picsAsked = {}, picsWait = null, picsNext = [];
+  function picOf(x) {
+    if (!x || !x.pic) return "";
+    var c = pics[x.id];
+    if (!c) { try { c = JSON.parse(store.get("pic_" + x.id) || "null"); } catch (e) { c = null; } if (c) pics[x.id] = c; }
+    if (c && c.v === x.pic) return c.d;
+    if (picsAsked[x.id] !== x.pic) {
+      picsAsked[x.id] = x.pic; picsNext.push({ id: x.id, v: x.pic });
+      if (!picsWait) picsWait = setTimeout(function () {
+        var ask = picsNext.splice(0, 60); picsWait = null;
+        api("pictures", { ids: ask.map(function (a) { return a.id; }) }).then(function (j) {
+          if (!j.ok) return;
+          ask.forEach(function (a) { if (j.pictures[a.id]) { pics[a.id] = { v: a.v, d: j.pictures[a.id] }; store.set("pic_" + a.id, JSON.stringify(pics[a.id])); } });
+          render();
+        }).catch(function () { ask.forEach(function (a) { delete picsAsked[a.id]; }); });
+      }, 60);
+    }
+    return "";
+  }
+  function pic(x, big) { var src = picOf(x); return src ? el("img", { class: "pic" + (big ? " big" : ""), src: src, alt: "" }) : null; }
   function showSetups(task) {
     S.note = ""; S.sheet = { kind: "seesetup", shots: [] }; render();
     task.setups.forEach(function (id) {
@@ -1298,8 +1348,10 @@
   setInterval(function () { if (S.screen === "board" && S.board && S.board.kind === "tv" && !S.rest) render(); }, 30000);
 
   // ---- kitchen (admins; build 35, from the plan): a menu by day and meal that feeds the shopping list, dishes, templates, staples
-  var COURSES = ["fish", "soup", "salad", "main", "side", "dessert", "breakfast", "other"];
-  var MEALS = ["breakfast", "lunch", "supper", "school lunch", "friday night", "shabbos lunch", "yom tov"];
+  var COURSES = ["fish", "soup", "salad", "main", "side", "dessert", "breakfast", "fruit", "snack", "other"];
+  var MEALS = ["breakfast", "school lunch", "snack", "lunch", "supper", "friday night", "shabbos lunch", "yom tov"];
+  var ON_PLATE = ["main", "fish", "soup", "side", "salad", "fruit", "snack", "breakfast", "other", "dessert"];     // the order dishes are named in a meal
+  function byCourse(list) { return list.slice().sort(function (a, b) { return at(a) - at(b); }); function at(x) { var i = ON_PLATE.indexOf(x.course); return i < 0 ? 8 : i; } }
   function mealName(m) { return t("meal_" + m.replace(/ /g, "_")); }
   function courseName(c) { return c ? t("course_" + c) : t("course_other"); }
   function loadKitchen() {
@@ -1340,9 +1392,10 @@
     if (v.week === addIso(now, 7)) return t("next_week");
     return t("week_of", { d: niceDate(v.week, { month: "short", day: "numeric" }) });
   }
+  var SIDES = ["side", "salad", "soup"];
   function menuWeek(v) {
     var go = function (n) { S.kWeek = addIso(v.week, n); loadKitchen(); };
-    var days = [];
+    var days = [], waiting = v.menu.filter(function (m) { return m.proposed; }).length;
     for (var i = 0; i < 7; i++) days.push(addIso(v.week, i));
     return [
       el("div", { class: "week-bar span" },
@@ -1350,6 +1403,10 @@
         el("h2", { text: weekName(v) }),
         el("button", { class: "btn round", type: "button", "aria-label": t("later_week"), click: function () { go(7); } }, icon(["M9 6l6 6-6 6"], 20))),
       S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
+      waiting ? el("section", { class: "card attention span" }, el("div", { class: "card-top" }, el("h2", { text: t("to_confirm") }), el("span", { class: "chip", text: t(waiting === 1 ? "one_dish" : "n_dishes", { n: waiting }) })),
+        el("button", { class: "btn main-action wide", type: "button", disabled: S.busy, text: t("confirm_menu"), click: function () {
+          kitchenDo("confirmMenu", {}, function (j) { S.note = !j.ok ? errorText(j) : (j.added.length ? t("added_to_list", { items: addedText(j.added) }) : t("menu_confirmed")); });
+        } })) : null,
       days.map(function (d) {
         var rows = v.menu.filter(function (m) { return m.date === d; });
         var byMeal = MEALS.filter(function (m) { return rows.some(function (r) { return r.meal === m; }); });
@@ -1361,12 +1418,18 @@
               S.note = ""; S.form = { q: "", meal: wd === 5 ? "friday night" : (wd === 6 ? "shabbos lunch" : "supper") }; S.sheet = { kind: "menuadd", date: d, label: label }; render();
             } }, icon(ICONS.plus, 20))),
           byMeal.map(function (meal) {
-            return [el("div", { class: "room", text: mealName(meal) }), rows.filter(function (r) { return r.meal === meal; }).map(function (r) {
-              var dish = kDish(r.dish), list = addedText(r.added);
-              return el("div", { class: "row" },
-                el("div", { class: "grow" }, el("div", { class: "title", text: named(dish) || "?" }), list ? el("div", { class: "small quiet", text: t("on_the_list", { items: list }) }) : null),
-                el("button", { class: "tick", type: "button", "aria-label": t("take_off_menu", { dish: named(dish) }), disabled: S.busy, click: function () { kitchenDo("removeFromMenu", { id: r.id }); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)));
-            })];
+            var mine = byCourse(rows.filter(function (r) { return r.meal === meal; }).map(function (r) { return Object.assign({ course: (kDish(r.dish) || {}).course }, r); }));
+            var add = function (key, courses) {
+              return el("button", { type: "button", text: t(key), "aria-label": t(key + "_to", { d: label }), click: function () { S.note = ""; S.form = { q: "", meal: meal, courses: courses }; S.sheet = { kind: "menuadd", date: d, label: label }; render(); } });
+            };
+            var sides = mine.filter(function (r) { return SIDES.indexOf(r.course) > -1; }).length, more = [];
+            if (meal === "supper" && d >= v.today) { if (sides < 2) more.push(add("add_side", SIDES)); if (!mine.some(function (r) { return r.course === "dessert"; })) more.push(add("add_dessert", ["dessert"])); }
+            return [el("div", { class: "room", text: mealName(meal) }), mine.map(function (r) {
+              var dish = kDish(r.dish), list = r.proposed ? "" : addedText(r.added), lead = r.course === "main" || SIDES.indexOf(r.course) < 0;
+              return el("button", { class: "row plain dish-row" + (r.proposed ? " waiting" : ""), type: "button", "aria-label": t("swap_named", { dish: named(dish) }), click: function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "swap", line: r, label: label }; render(); } },
+                el("div", { class: "grow" }, el("div", { class: lead ? "title" : "side", text: named(dish) || "?" }), list ? el("div", { class: "small quiet", text: t("on_the_list", { items: list }) }) : null),
+                icon(ICONS.swap, 18));
+            }), more.length ? el("div", { class: "pills tiny more-dishes" }, more) : null];
           }));
       }),
       v.menu.length ? el("button", { class: "btn wide span", type: "button", text: t("save_template"), click: function () { S.note = ""; S.form = { name: "", id: "" }; S.sheet = { kind: "savetemplate" }; render(); } }) : null
@@ -1383,7 +1446,7 @@
         mine.map(function (d) {
           return el("button", { class: "row plain", type: "button", click: function () { openDish(d); } },
             el("div", { class: "grow" }, el("div", { class: "title", text: named(d) }),
-              el("div", { class: "small quiet", text: [d.meals.map(mealName).join(", "), d.ingredients.length ? t(d.ingredients.length === 1 ? "one_ingredient" : "n_ingredients", { n: d.ingredients.length }) : ""].filter(String).join(" · ") })));
+              el("div", { class: "small quiet", text: [d.meals.map(mealName).join(", "), d.ingredients.length ? t(d.ingredients.length === 1 ? "one_ingredient" : "n_ingredients", { n: d.ingredients.length }) : "", d.preps.length ? t("prepared_before") : ""].filter(String).join(" · ") })));
         }));
     }).concat(off.length ? [el("section", { class: "card" }, el("div", { class: "card-top" }, el("h2", { text: t("switched_off") })),
       off.map(function (d) { return el("button", { class: "row plain", type: "button", click: function () { openDish(d); } }, el("span", { class: "grow quiet", text: named(d) })); }))] : []);
@@ -1411,8 +1474,10 @@
   function openDish(d, after) {
     S.note = "";
     S.form = d ? { id: d.id, name: d.name, nameEs: d.nameEs, course: d.course, meals: d.meals.slice(), notes: d.notes, active: d.active,
-      ings: d.ingredients.map(function (g) { return { item: g.item, quantity: g.quantity }; }), q: "" }
-      : { id: "", name: (after && after.name) || "", nameEs: "", course: "", meals: after && after.meal ? [after.meal] : [], notes: "", active: true, ings: [], q: "" };
+      ings: d.ingredients.map(function (g) { return { item: g.item, quantity: g.quantity }; }), q: "",
+      preps: d.preps.map(function (p) { return { id: p.id, titleEn: p.titleEn, titleEs: p.titleEs, days: p.days, owners: p.owners.slice() }; }) }
+      : { id: "", name: (after && after.name) || "", nameEs: "", course: "", meals: after && after.meal ? [after.meal] : [], notes: "", active: true, ings: [], q: "", preps: [] };
+    if (!d && after && after.course) S.form.course = after.course;
     S.sheet = { kind: "dish", after: after || null };
     render();
   }
@@ -1622,6 +1687,66 @@
       : { name: name || "", nameEs: "", category: "Pantry", store: "", backup: "", quantity: "", everyWeek: false, active: true, addTo: !!addTo, aisle: "", newAisle: "" };
     S.sheet = { kind: "item" }; render();
   }
+  function savePic(id, data) {
+    var x = itemOf(id), before = x && x.pic;
+    if (!x) return;
+    x.pic = data ? "new" : ""; pics[id] = data ? { v: "new", d: data } : null; S.note = ""; render();              // shown at once
+    api("savePicture", { item: id, picture: data }).then(function (j) {
+      if (!j.ok) { x.pic = before; pics[id] = null; S.note = errorText(j); return render(); }
+      x = itemOf(id) || x; x.pic = j.pic;
+      if (data) { pics[id] = { v: j.pic, d: data }; store.set("pic_" + id, JSON.stringify(pics[id])); } else { pics[id] = null; store.del("pic_" + id); }
+      render();
+    }).catch(function () { x.pic = before; pics[id] = null; S.note = t("no_answer"); render(); });
+  }
+  // What was bought (owner, December 29, 2026): a picture of the groceries or the receipt. The products in it are ticked off the
+  // list, and what has to be done with them becomes the helper's tasks for the day chosen.
+  var AT_HOME = ["bag", "cut", "wash", "freeze"];
+  var boughtFile = el("input", { id: "bought-file", class: "hidden-file", type: "file", accept: "image/*", tabindex: "-1", "aria-hidden": "true", change: function () {
+    var file = boughtFile.files && boughtFile.files[0];
+    boughtFile.value = "";
+    if (!file) return;
+    if (!S.sheet || S.sheet.kind !== "bought") { S.sheet = { kind: "bought", found: [], days: [] }; S.form = { date: "" }; }
+    var sh = S.sheet;
+    S.note = ""; sh.reading = true; render();
+    var stop = function (note) { sh.reading = false; S.note = note; render(); };
+    shrinkBig(file, function (d) {
+      if (!d) return stop(t("bad_photo"));
+      api("readBought", { image: d }).then(function (j) {
+        if (S.sheet !== sh) return;
+        if (!j.ok) return stop(errorText(j));
+        var have = {};
+        sh.found.forEach(function (g) { have[g.item || g.name.toLowerCase()] = 1; });
+        j.found.forEach(function (g) { if (!have[g.item || g.name.toLowerCase()]) sh.found.push(g); });
+        sh.days = j.days; sh.today = j.today; sh.helper = j.helper;
+        if (!S.form.date) S.form.date = j.days[1] || j.days[0];
+        stop(sh.found.length ? "" : t("nothing_seen"));
+      }).catch(function () { stop(t("no_answer")); });
+    }, 1800);
+  } });
+  document.body.appendChild(boughtFile);
+  function boughtBody(sh) {
+    var jobs = sh.found.some(function (g) { return g.home; });
+    return [
+      el("h2", { text: t("what_i_bought") }),
+      sh.found.map(function (g, i) {
+        return el("div", { class: "bought" },
+          el("div", { class: "ing-line" }, pic({ id: g.item, pic: g.pic }), el("span", { class: "grow title", text: S.lang === "es" && g.nameEs ? g.nameEs : g.name }), g.onList ? el("span", { class: "chip", text: t("on_list") }) : (g.item ? null : el("span", { class: "chip", text: t("new_word") })),
+            el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: g.name }), click: function () { sh.found.splice(i, 1); render(); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18))),
+          el("div", { class: "pills tiny" }, AT_HOME.map(function (k) { return el("button", { type: "button", "aria-pressed": String(g.home === k), text: t("home_" + k), click: function () { g.home = g.home === k ? "" : k; render(); } }); })));
+      }),
+      sh.reading ? el("div", { class: "row quiet", role: "status", text: t("reading_picture") }) : el("div", { class: "note", role: "status", text: S.note }),
+      jobs && sh.days.length ? [el("div", { class: "room", text: sh.helper }), pills(sh.days.map(function (d) { return [d, dayLabel(d, sh.today)]; }), S.form.date, function (d) { S.form.date = d; render(); })] : null,
+      el("button", { class: "btn wide", type: "button", disabled: !!sh.reading, text: t("another_picture"), click: function () { boughtFile.click(); } }),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+        el("button", { class: "btn main-action", type: "button", disabled: S.busy || !!sh.reading || !sh.found.length, text: t("save"), click: function () {
+          shopDo("putAway", { date: S.form.date, items: sh.found.map(function (g) { return { item: g.item, name: g.item ? "" : g.name, home: g.home }; }) }, function (j) {
+            if (!j.ok) { S.note = errorText(j); return; }
+            S.sheet = null; S.form = {}; S.shopTab = "list";
+          });
+        } }))
+    ];
+  }
   function openStore(s) {
     S.note = "";
     S.form = s ? { oldName: s.name, name: s.name, group: s.group, active: s.active } : { name: "", group: "main", active: true };
@@ -1827,7 +1952,7 @@
       el("button", { class: "tick", type: "button", "aria-label": t(r.bought ? "mark_not_bought" : "mark_bought", { title: name }), click: function () {
         r.bought = !r.bought; if (r.bought) r.next = false; render();     // show it at once, then tell the back end
         shopDo("shopRow", { id: r.id, op: r.bought ? "bought" : "unbought" });
-      } }, checkCircle(r.bought)),
+      } }, checkCircle(r.bought)), pic(x),
       el("div", { class: "grow" }, el("div", { class: "title", text: name }), sub ? el("div", { class: "small quiet", text: sub }) : null),
       el("button", { class: "tick", type: "button", "aria-label": t("more_about", { title: name }), click: function () {
         S.note = ""; S.form = { quantity: r.quantity, newAisle: "" }; S.sheet = { kind: "shoprow", row: r }; render();
@@ -1838,7 +1963,7 @@
   function productRow(x, sub) {
     var r = rowOf(x.id), on = !!(r && !r.bought);
     return swipeRow("", [
-      el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
+      pic(x), el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
       on ? qtyControl(x, r) : null,
       el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x); } },
         on ? checkCircle(true) : icon(ICONS.plus, 22))],
@@ -1941,7 +2066,8 @@
     return [
       header(t("area_Family"), t("shopping")),
       el("main", { class: "main with-nav" },
-        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: main[0], click: main[1] })),
+        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: main[0], click: main[1] }),
+          tab === "list" ? el("button", { class: "btn", type: "button", disabled: !v, click: function () { boughtFile.click(); } }, icon(ICONS.camera, 20), el("span", { text: t("what_i_bought") })) : null),
         el("div", { class: "seg" }, seg("list", t("shop_list")), seg("items", t("products")), seg("stores", t("stores"))),
         v ? (tab === "items" ? shopItems(v) : (tab === "stores" ? shopStores(v) : shopList(v))) : null)
     ];
@@ -2476,7 +2602,7 @@
     if (sh.kind === "menuadd") {
       var mf = S.form, mq = (mf.q || "").trim().toLowerCase(), kv = S.kitchen;
       var dishes = kv.dishes.filter(function (d) { return d.active && (!mq || (d.name + " " + (d.nameEs || "")).toLowerCase().indexOf(mq) > -1); });
-      if (!mq) dishes = dishes.filter(function (d) { return !d.meals.length || d.meals.indexOf(mf.meal) > -1; });
+      if (!mq) dishes = dishes.filter(function (d) { return (!d.meals.length || d.meals.indexOf(mf.meal) > -1) && (!mf.courses || mf.courses.indexOf(d.course) > -1); });
       dishes.sort(function (a, b) { return named(a).localeCompare(named(b)); });
       var exact = kv.dishes.some(function (d) { return d.name.toLowerCase() === mq || (d.nameEs || "").toLowerCase() === mq; });
       var put = function (d) {
@@ -2486,15 +2612,37 @@
       };
       return [
         el("h2", { text: sh.label }),
-        pills(MEALS.map(function (m) { return [m, mealName(m)]; }), mf.meal, function (m) { mf.meal = m; render(); }),
+        mf.courses ? el("div", { class: "small quiet", text: mealName(mf.meal) }) : pills(MEALS.map(function (m) { return [m, mealName(m)]; }), mf.meal, function (m) { mf.meal = m; render(); }),
         el("input", { id: "menu-q", type: "text", maxlength: "80", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: mf.q || "", input: function (e) { mf.q = e.target.value; S.note = ""; render(); } }),
         el("div", { class: "note", role: "status", text: S.note }),
         dishes.slice(0, 30).map(function (d) {
           return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("put_on_menu", { dish: named(d) }), click: function () { put(d); } },
             el("span", { class: "grow title", text: named(d) }), icon(ICONS.plus, 20));
         }),
-        mq && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_dish_named", { name: mf.q.trim() }), click: function () { openDish(null, { name: mf.q.trim(), date: sh.date, meal: mf.meal, label: sh.label }); } }) : null,
+        mq && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_dish_named", { name: mf.q.trim() }), click: function () { openDish(null, { name: mf.q.trim(), date: sh.date, meal: mf.meal, label: sh.label, course: mf.courses ? mf.courses[0] : "" }); } }) : null,
         el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
+      ];
+    }
+    if (sh.kind === "swap") {
+      var line = sh.line, was = kDish(line.dish), wq = (S.form.q || "").trim().toLowerCase(), group = was && SIDES.indexOf(was.course) > -1 ? SIDES : (was ? [was.course] : []);
+      var there = S.kitchen.menu.filter(function (m) { return m.date === line.date && m.meal === line.meal; }).map(function (m) { return m.dish; });
+      var others = S.kitchen.dishes.filter(function (d) { return d.active && there.indexOf(d.id) < 0 && (wq ? (d.name + " " + (d.nameEs || "")).toLowerCase().indexOf(wq) > -1 : (!d.meals.length || d.meals.indexOf(line.meal) > -1) && group.indexOf(d.course) > -1); })
+        .sort(function (a, b) { return named(a).localeCompare(named(b)); });
+      var swapped = function (j) { if (!j.ok) { S.note = errorText(j); return; } S.sheet = null; S.form = {}; S.note = j.added && j.added.length ? t("added_to_list", { items: addedText(j.added) }) : ""; };
+      return [
+        el("h2", { text: named(was) || "?" }),
+        el("div", { class: "small quiet", text: sh.label + " · " + mealName(line.meal) }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("swipe_off"), "aria-label": t("take_off_menu", { dish: named(was) }), click: function () { kitchenDo("removeFromMenu", { id: line.id }, swapped); } }),
+          was ? el("button", { class: "btn", type: "button", text: t("open_dish"), click: function () { openDish(was); } }) : null),
+        el("div", { class: "room", text: t("swap_for") }),
+        el("input", { id: "swap-q", type: "text", maxlength: "80", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: S.form.q || "", input: function (e) { S.form.q = e.target.value; render(); } }),
+        el("div", { class: "note", role: "status", text: S.note }),
+        others.slice(0, 40).map(function (d) {
+          return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("swap_for_named", { dish: named(d) }), click: function () { kitchenDo("swapMenu", { id: line.id, dish: d.id }, swapped); } },
+            el("span", { class: "grow title", text: named(d) }), icon(ICONS.swap, 18));
+        }),
+        el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })
       ];
     }
     if (sh.kind === "dish") {
@@ -2519,7 +2667,7 @@
         df.ings.map(function (g, i) {
           var x = g.item ? kItem(g.item) : null;
           return el("div", { class: "ing-line" },
-            el("span", { class: "grow", text: x ? named(x) : g.name }),
+            pic(x), el("span", { class: "grow", text: x ? named(x) : g.name }),
             el("input", { id: "ing-q-" + i, type: "text", maxlength: "30", autocomplete: "off", "aria-label": t("how_much", { item: x ? named(x) : g.name }), placeholder: t("how_much_short"), value: g.quantity || "", input: function (e) { g.quantity = e.target.value; } }),
             el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: x ? named(x) : g.name }), click: function () { df.ings.splice(i, 1); render(); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)));
         }),
@@ -2529,6 +2677,18 @@
             el("span", { class: "grow", text: named(x) }), icon(ICONS.plus, 20));
         }),
         dq && !exactItem ? el("button", { class: "btn wide", type: "button", text: t("new_product_named", { name: df.q.trim() }), click: function () { df.ings.push({ name: df.q.trim(), quantity: "" }); df.q = ""; render(); } }) : null,
+        el("div", { class: "room", text: t("preparation") }),
+        df.preps.map(function (p, i) {
+          var folk = S.kitchen.people, es = p.titleEs || p.owners.some(function (o) { return folk.some(function (f) { return f.id === o && f.language === "es"; }); });
+          return el("div", { class: "prep" },
+            el("div", { class: "ing-line" },
+              el("input", { id: "prep-" + i, class: "grow", type: "text", maxlength: "120", autocomplete: "off", "aria-label": t("preparation"), value: p.titleEn || "", input: function (e) { p.titleEn = e.target.value; } }),
+              el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: p.titleEn || t("preparation") }), click: function () { df.preps.splice(i, 1); render(); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18))),
+            es ? el("input", { id: "prep-es-" + i, type: "text", maxlength: "120", autocomplete: "off", "aria-label": t("in_spanish"), placeholder: t("in_spanish"), value: p.titleEs || "", input: function (e) { p.titleEs = e.target.value; } }) : null,
+            el("div", { class: "pills tiny" }, [0, 1, 2, 3].map(function (n) { return el("button", { type: "button", "aria-pressed": String(p.days === n), text: t(n === 0 ? "same_day" : (n === 1 ? "one_day_before" : "n_days_before"), { n: n }), click: function () { p.days = n; render(); } }); })),
+            el("div", { class: "pills tiny" }, folk.map(function (f) { return el("button", { type: "button", "aria-pressed": String(p.owners.indexOf(f.id) > -1), text: f.name, click: function () { var k = p.owners.indexOf(f.id); if (k > -1) p.owners.splice(k, 1); else p.owners.push(f.id); render(); } }); })));
+        }),
+        el("button", { class: "btn wide", type: "button", text: t("add_preparation"), click: function () { df.preps.push({ id: "", titleEn: "", titleEs: "", days: 1, owners: [S.me.id] }); render(); } }),
         el("label", { for: "dish-notes", text: t("note") }),
         el("input", { id: "dish-notes", type: "text", maxlength: "300", autocomplete: "off", value: df.notes || "", input: function (e) { df.notes = e.target.value; } }),
         df.id ? pills([[true, t("on")], [false, t("switched_off")]], df.active, function (a) { df.active = a; render(); }) : null,
@@ -2538,7 +2698,8 @@
           el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("save"), click: function () {
             var after = sh.after;
             kitchenDo("saveDish", { id: df.id, name: df.name, nameEs: df.nameEs, course: df.course, meals: df.meals, notes: df.notes, active: df.active,
-              ingredients: df.ings.map(function (g) { return g.item ? { item: g.item, quantity: g.quantity } : { name: g.name, quantity: g.quantity }; }) }, function (j) {
+              ingredients: df.ings.map(function (g) { return g.item ? { item: g.item, quantity: g.quantity } : { name: g.name, quantity: g.quantity }; }),
+              preps: df.preps.map(function (p) { return { id: p.id, titleEn: p.titleEn, titleEs: p.titleEs, days: p.days, owners: p.owners }; }) }, function (j) {
               if (!j.ok) { S.note = errorText(j); return; }
               if (after && after.date) {
                 S.form = { q: "", meal: after.meal }; S.sheet = { kind: "menuadd", date: after.date, label: after.label };
@@ -2563,6 +2724,7 @@
                 S.sheet = null; S.note = j.added && j.added.length ? t("added_to_list", { items: addedText(j.added) }) : t("put_on");
               });
             } }, el("div", { class: "title", text: x.name }), el("div", { class: "small quiet", text: t(x.lines === 1 ? "one_dish" : "n_dishes", { n: x.lines }) })),
+            el("button", { class: "btn small-btn turn", type: "button", "aria-pressed": String(x.turn > 0), disabled: S.busy, "aria-label": t(x.turn ? "out_of_rotation" : "into_rotation", { name: x.name }), click: function () { kitchenDo("setTurn", { id: x.id, on: !x.turn }); } }, icon(ICONS.round, 18), x.turn ? el("span", { text: String(x.turn) }) : null),
             el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: x.name }), disabled: S.busy, click: function () { kitchenDo("removeTemplate", { id: x.id }); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18)));
         }),
         tl.length ? null : el("div", { class: "small quiet", text: t("no_templates") }),
@@ -2807,6 +2969,7 @@
         el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
       ];
     }
+    if (sh.kind === "bought") return boughtBody(sh);
     if (sh.kind === "item") {
       var f = S.form;
       var names = S.shop.stores.filter(function (s) { return s.active || s.name === f.store || s.name === f.backup; }).map(function (s) { return s.name; });
@@ -2816,6 +2979,13 @@
       var fs = storeOf(f.store), itemAisles = (fs && fs.aisles) || [];
       return [
         el("h2", { text: f.id ? f.name : t("add_product") }),
+        f.id ? el("div", { class: "pic-row" }, pic(itemOf(f.id), true),
+          el("label", { class: "btn small-btn", for: "item-pic", text: t((itemOf(f.id) || {}).pic ? "new_photo" : "add_picture") }),
+          el("input", { id: "item-pic", class: "hidden-file", type: "file", accept: "image/*", change: function (e) {
+            var file = e.target.files && e.target.files[0];
+            if (file) shrinkPhoto(file, function (data) { if (data) savePic(f.id, data); else { S.note = t("bad_photo"); render(); } });
+          } }),
+          (itemOf(f.id) || {}).pic ? el("button", { class: "btn small-btn", type: "button", text: t("remove"), click: function () { savePic(f.id, ""); } }) : null) : null,
         itemField("item-name", "name", t("name"), 80),
         itemField("item-es", "nameEs", t("name_es"), 80),
         el("label", { text: t("main_store") }),

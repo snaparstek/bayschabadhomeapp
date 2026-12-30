@@ -8,13 +8,16 @@ const { load } = require('./mock-google');
 
 const DOCS = path.join(__dirname, '..', 'docs');
 const FONTS = process.env.BCH_FONTS || '';   // optional folder of @fontsource packages, for computers with no internet
-const app = load({ props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } });
+const options = { props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } };
+const app = load(options);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 http.createServer((req, res) => {   // the back end
   res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, notes: app.sheets['Voice notes'].rows, members: app.sheets.Members.rows, schedule: app.sheets.Schedule.rows, tasks: app.sheets.Tasks.rows }));
   if (req.url.startsWith('/__at?iso=')) { app.at(decodeURIComponent(req.url.slice(10))); return res.end('{}'); }   // the stand-in house's clock, for checks
+  if (req.url.startsWith('/__seen?text=')) { options.seen = decodeURIComponent(req.url.slice(13)); return res.end('{}'); }      // what the stand-in reads in the next picture
+  if (req.url.startsWith('/__setting?')) { const q = new URLSearchParams(req.url.slice(11)); app.sheets.Settings.rows.push([q.get('key'), q.get('value')]); return res.end('{}'); }
   if (req.url === '/__rooms') {   // sample floors and rooms in the stand-in Rooms tab, for checks
     [['Top floor', 'Piso de arriba'], ["Girls' room", 'Cuarto de las niñas'], ['Main floor', 'Planta principal'], ['Kitchen', 'Cocina'], ['Dining room', 'Comedor'], ['Basement', 'Sótano']]
       .forEach((r, i) => app.sheets.Rooms.rows.push(['R' + i, r[0], r[1], i + 1, i < 2 ? 'Top floor' : i < 5 ? 'Main floor' : 'Basement']));

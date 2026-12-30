@@ -129,7 +129,7 @@ test('"We\'re out of": her report waits for an admin; approved, it goes on the l
   ok(A('saveStore', { name: 'Bingo', group: 'main' }));
   const soap = ok(A('saveItem', { name: 'Dish soap', nameEs: 'Jabón de platos', store: 'Bingo', category: 'Household' })).saved;
   assert.ok(ok(M('outOfItems', {})).items.some((x) => x.id === soap && x.nameEs === 'Jabón de platos'));
-  assert.deepStrictEqual(Object.keys(ok(M('outOfItems', {})).items[0]).sort(), ['id', 'name', 'nameEs', 'staple'], 'names and whether it is a staple, no stores');
+  assert.deepStrictEqual(Object.keys(ok(M('outOfItems', {})).items[0]).sort(), ['id', 'name', 'nameEs', 'pic', 'staple'], 'names, pictures and whether it is a staple, no stores');
   ok(M('outOf', { item: soap }));
   assert.strictEqual(ok(M('outOf', { item: soap })).already, true, 'reported once');
   ok(M('outOf', { text: 'Sponges' }));

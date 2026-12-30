@@ -340,3 +340,24 @@ body.blue { background: linear-gradient(180deg, #FFFFFF 0%, #F6F9FD 100%) fixed;
 body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
 .more-tile.blue { border-color: #CFDDED; color: #1C2F47; background: linear-gradient(180deg, #FFFFFF, #F6F9FD); }
 .chip.over { background: var(--tag); color: var(--tag-ink); }
+
+/* the menu and its swaps, product pictures, what was bought (build 42) */
+.dish-row { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.dish-row svg { flex: none; color: var(--accent); }
+.dish-row .side { font-size: 16px; }
+.row.meal { min-height: 52px; }
+.more-dishes { padding: 8px 0 4px; }
+.pic { flex: none; width: 40px; height: 40px; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); background: #FFFFFF; }
+.pic.big { width: 92px; height: 92px; border-radius: 16px; }
+.pic-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pic-row label.btn { display: inline-flex; align-items: center; margin: 0; }
+.goods { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
+.good { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+.is-done .good { opacity: .55; }
+.prep, .bought { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 12px; border-bottom: 1px solid var(--rule); }
+.prep .ing-line, .bought .ing-line { border-bottom: 0; min-height: 46px; }
+.prep .ing-line input[type="text"] { width: auto; flex: 1; min-width: 0; height: 44px; }
+.btn.turn { display: inline-flex; align-items: center; gap: 6px; }
+.btn.turn[aria-pressed="true"] { background: var(--accent); color: #FFFFFF; }
+.btn-row > .btn > svg { vertical-align: -5px; margin-right: 6px; }
+.card-top + .btn.wide, .row.meal + .btn.wide { margin-top: 10px; }

@@ -268,7 +268,20 @@ test('days said out loud are kept for a weekly routine', () => {
   app.post({ action: 'addPerson', session: admin.session, name: 'Helper', role: 'member', language: 'es' });
   assert.strictEqual(app.post({ action: 'sayTask', session: admin.session, audio: Buffer.from('s').toString('base64') }).added, 3);
   const list = app.post({ action: 'tasks', session: admin.session }).tasks;
-  assert.deepStrictEqual(list.map((t) => t.days), [['mon', 'wed', 'fri'], [], ['tue']]);
+  assert.deepStrictEqual(list.map((t) => t.days), [['mon', 'wed', 'fri'], ['mon'], ['tue']]);
+});
+
+test('a monthly routine on a set day comes once a month, on that day', () => {
+  const { app, admin, task, day, A } = house();
+  task(A, { titleEn: 'Clean the cars', frequency: 'monthly', days: ['sun'] });
+  const days = [];
+  for (let d = Date.parse('2026-12-20T15:00:00Z'); d < Date.parse('2027-04-20T15:00:00Z'); d += 7 * 86400000) {
+    app.at(new Date(d).toISOString()); day(app.post({ action: 'signin', key: admin.key, pin: '4821' }));
+  }
+  app.sheets.Schedule.rows.slice(1).forEach((r) => days.push(String(r[2])));
+  assert.ok(days.length >= 3 && days.length <= 5, days.join(' '));
+  days.forEach((d) => assert.strictEqual(new Date(d + 'T12:00:00Z').getUTCDay(), 0, d));
+  assert.strictEqual(new Set(days.map((d) => d.slice(0, 7))).size >= days.length - 1, true, days.join(' '));
 });
 
 test('a person sees only their own tasks, and nothing about how often or how heavy', () => {
@@ -277,7 +290,7 @@ test('a person sees only their own tasks, and nothing about how often or how hea
   const hers = day(helper);
   assert.deepStrictEqual(hers.tasks.map((t) => t.title), ['Helper only']);
   assert.strictEqual(hers.people, undefined); assert.strictEqual(hers.notDone, undefined);
-  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'id', 'kind', 'list', 'room', 'sent', 'setups', 'status', 'steps', 'title', 'urgency']);
+  assert.deepStrictEqual(Object.keys(hers.tasks[0]).sort(), ['area', 'category', 'date', 'dish', 'id', 'kind', 'list', 'products', 'room', 'sent', 'setups', 'status', 'steps', 'title', 'urgency']);
   assert.deepStrictEqual(day(admin).tasks.map((t) => t.title), ['Admin only']);
 });
 
