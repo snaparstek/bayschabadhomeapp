@@ -50,7 +50,7 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Swap Salmon").click(); dlg = a.get_by_role("dialog"); expect(dlg.get_by_role("button", name="Swap for Schnitzel")).to_be_visible(); expect(dlg.get_by_role("button", name="Swap for Broccoli")).to_have_count(0); shot(a, "m4-swap")
     dlg.get_by_role("button", name="Swap for Hamburgers").click(); expect(a.locator(".sheet")).to_have_count(0); expect(a.get_by_role("button", name="Swap Salmon")).to_have_count(0); expect(a.get_by_role("button", name="Swap Hamburgers")).to_have_count(2)
     a.get_by_role("button", name="Add a side to Wednesday 23").click(); dlg = a.get_by_role("dialog"); expect(dlg.get_by_role("button", name="Put on the menu: Hamburgers")).to_have_count(0)
-    dlg.get_by_role("button", name="Put on the menu: Broccoli").click(); dlg.get_by_role("button", name="Done").click(); expect(a.get_by_role("button", name="Swap Broccoli")).to_have_count(2)
+    dlg.get_by_role("button", name="Put on the menu: Broccoli").click(); expect(a.locator(".sheet")).to_have_count(0); expect(a.get_by_role("button", name="Swap Broccoli")).to_have_count(2)      # one tap: no Done (build 44)
     ok("any dish is swapped with two taps, for one of its kind; a side can be added")
     assert post(action="shop", session=G)["list"] == []
     a.get_by_role("button", name="Confirm the menu").click(); expect(a.get_by_text("Put on the list:")).to_be_visible(); expect(a.get_by_role("button", name="Confirm the menu")).to_have_count(0); shot(a, "m5-confirmed")
@@ -103,7 +103,9 @@ with sync_playwright() as p:
     # --- quick screens (build 43): with a back end that takes 2 seconds
     a.clock.install(time="2026-12-23T14:00:00Z"); a.wait_for_timeout(500); nav("My day"); a.wait_for_timeout(800); slow(2000); a.reload(); expect(a.get_by_role("heading", name="Good", exact=False)).to_be_visible(timeout=1900); expect(a.get_by_text("On the menu")).to_be_visible(timeout=400)
     for tab, word in [("Kitchen", "Thursday 24"), ("Shopping", "What I bought"), ("Tasks", "Say a task")]:
-        nav(tab); expect(a.get_by_text(word).first).to_be_visible(timeout=300)
+        if tab == "Tasks": nav("More"); a.locator(".more-tile", has_text="Tasks").click()      # Tasks sits under More since build 44
+        else: nav(tab)
+        expect(a.get_by_text(word).first).to_be_visible(timeout=300)
     expect(a.locator(".card.soon")).to_have_count(0); a.wait_for_timeout(5200); made = slow(0); assert made.count("many") == 2 and len(made) <= 6, made
     ok("the app and its tabs open at once with what they last showed; opening asks the back end twice, not once per screen")
     nav("My day"); a.wait_for_timeout(300); slow(1200); first = a.get_by_role("button", name="Mark done:").first; name = first.get_attribute("aria-label")
