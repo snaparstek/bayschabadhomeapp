@@ -73,5 +73,43 @@ with sync_playwright() as p:
     clock("2026-12-23T14:00:00Z"); m.reload(); expect(m.get_by_text("Poner en bolsitas para merienda")).to_be_visible(); expect(m.get_by_text("PopCorners")).to_be_visible(); expect(m.get_by_text("Lavar y cortar")).to_be_visible(); shot(m, "m12-rosa-bought")
     ok("a picture of what was bought ticks it off the list and tells the helper what to bag and cut")
     w = phone(G, size=(1200, 800)); w.get_by_role("navigation").get_by_role("button", name="Kitchen").first.click(); expect(w.get_by_role("heading", name="This week")).to_be_visible(); shot(w, "m13-wide")
+    # --- weeks ahead, editing a template, swiping a day (build 43)
+    slow = lambda ms: json.load(urllib.request.urlopen(B + f"/__slow?ms={ms}"))
+    clock("2026-12-23T14:00:00Z"); a.reload(); nav("Kitchen"); a.get_by_role("button", name="Menu", exact=True).click(); expect(a.get_by_role("heading", name="This week")).to_be_visible(); a.wait_for_timeout(700)
+    slow(1500)
+    for n in range(3): a.get_by_role("button", name="Later week").click()
+    expect(a.get_by_role("heading", name="Week of Jan 10")).to_be_visible(timeout=300); expect(a.get_by_role("button", name="Swap Schnitzel")).to_be_visible(timeout=300); expect(a.locator(".tpl-line .chip")).to_have_text("Week 1"); expect(a.get_by_role("button", name="Confirm the menu")).to_have_count(0); shot(a, "n1-ahead")
+    ok("the weeks ahead are filled in, and moving between them needs no waiting"); slow(0)
+    a.get_by_role("button", name="Edit template").click(); expect(a.get_by_role("heading", name="Edit template")).to_be_visible(); shot(a, "n2-template")
+    a.locator("section.card", has=a.get_by_role("heading", name="Wednesday")).get_by_role("button", name="Swap Salmon").click(); a.get_by_role("dialog").get_by_role("button", name="Swap for Schnitzel").click(); expect(a.locator(".sheet")).to_have_count(0); expect(a.get_by_role("button", name="Swap Schnitzel")).to_have_count(2)
+    a.get_by_role("button", name="Add to Thursday").click(); a.get_by_role("dialog").get_by_role("button", name="Put on the menu: Salmon").click(); a.get_by_role("dialog").get_by_role("button", name="Done").click()
+    a.get_by_label("Name").fill("First week"); a.get_by_label("Name").blur(); expect(a.get_by_role("button", name="First week")).to_be_visible(); a.get_by_role("button", name="Done").click()
+    expect(a.locator(".tpl-line .chip")).to_have_text("First week"); expect(a.get_by_role("button", name="Swap Schnitzel")).to_have_count(2); expect(a.get_by_role("button", name="Swap Salmon")).to_have_count(1)
+    ok("a template is changed on its own screen, and the weeks ahead follow")
+    def swipe(day, dx):
+        box = a.locator(".swipe.day", has=a.get_by_role("button", name=day)).bounding_box(); x, y = box["x"] + box["width"] / 2, box["y"] + 30
+        a.mouse.move(x, y); a.mouse.down(); a.mouse.move(x + dx / 2, y, steps=4); a.mouse.move(x + dx, y, steps=4)
+        if dx > 0: shot(a, "n3-swipe-right")
+        else: shot(a, "n4-swipe-left")
+        a.mouse.up()
+    swipe("Sunday 10", 130); dlg = a.get_by_role("dialog"); expect(dlg.get_by_role("button", name="Update template")).to_be_visible(); expect(dlg.get_by_text("Make it tomorrow")).to_have_count(0); shot(a, "n5-to-template"); dlg.get_by_role("button", name="Update template").click(); expect(a.locator(".toast")).to_have_text("First week is updated")
+    swipe("Sunday 10", -130); dlg = a.get_by_role("dialog"); expect(dlg.get_by_role("button", name="Update template")).to_have_count(0); expect(dlg.get_by_role("button", name="Supper", exact=True)).to_be_visible(); shot(a, "n6-tomorrow"); dlg.get_by_role("button", name="Supper", exact=True).click()
+    expect(a.locator(".toast")).to_contain_text("Thursday: Hamburgers"); shot(a, "n7-toast")
+    for n in range(3): a.get_by_role("button", name="Earlier week").click()
+    thu = a.locator(".swipe.day", has=a.get_by_role("button", name="Thursday 24")); expect(thu.get_by_role("button", name="Swap Hamburgers")).to_be_visible(); expect(thu.get_by_text("On the list: Ground beef")).to_be_visible()
+    thu.locator(".day-name").click(); expect(a.get_by_role("dialog").get_by_role("button", name="Update template")).to_be_visible(); expect(a.get_by_role("dialog").get_by_text("Make it")).to_have_count(0); a.get_by_role("dialog").get_by_role("button", name="Close", exact=True).last.click()
+    ok("a day swiped right goes into a template, swiped left it is made tomorrow; tapping its name offers the same")
+
+    # --- quick screens (build 43): with a back end that takes 2 seconds
+    a.clock.install(time="2026-12-23T14:00:00Z"); a.wait_for_timeout(500); nav("My day"); a.wait_for_timeout(800); slow(2000); a.reload(); expect(a.get_by_role("heading", name="Good", exact=False)).to_be_visible(timeout=1900); expect(a.get_by_text("On the menu")).to_be_visible(timeout=400)
+    for tab, word in [("Kitchen", "Thursday 24"), ("Shopping", "What I bought"), ("Tasks", "Say a task")]:
+        nav(tab); expect(a.get_by_text(word).first).to_be_visible(timeout=300)
+    expect(a.locator(".card.soon")).to_have_count(0); a.wait_for_timeout(5200); made = slow(0); assert made.count("many") == 2 and len(made) <= 6, made
+    ok("the app and its tabs open at once with what they last showed; opening asks the back end twice, not once per screen")
+    nav("My day"); a.wait_for_timeout(300); slow(1200); first = a.get_by_role("button", name="Mark done:").first; name = first.get_attribute("aria-label")
+    first.click(); nav("Kitchen"); nav("My day"); a.wait_for_timeout(200); expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); a.wait_for_timeout(4500); expect(a.get_by_role("button", name=name.replace("Mark done", "Mark not done"))).to_be_visible(); slow(0)
+    ok("a tick is not undone on the screen by an answer from before it")
+    a.get_by_role("button", name="Account").click(); a.get_by_role("button", name="Sign out").click(); a.wait_for_timeout(1500); left = a.evaluate("Object.keys(localStorage).filter((k) => k.indexOf('bch_view_') === 0)"); assert left == [], left
+    ok("signing out clears what the screens kept on the phone")
     assert not errors, errors
 print("menu checks passed")

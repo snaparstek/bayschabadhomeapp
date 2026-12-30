@@ -327,4 +327,29 @@ test('a person typed into the Sheet by hand cannot sign in until an admin gives 
   assert.strictEqual(app.post({ action: 'who', key: link.key }).name, 'Typed In');
 });
 
+test('several looks in one trip, each only for those who may ask for it alone', () => {
+  const app = fresh(); const admin = firstAdmin(app); const added = withMember(app, admin);
+  const member = app.post({ action: 'setpin', key: added.key, pin: '7359' });
+  const many = (who, list) => app.post({ action: 'many', session: who.session, list: list.map((action) => ({ action })) });
+  assert.deepStrictEqual(many(admin, ['me', 'day', 'kids', 'kitchen', 'shop']).out.map((x) => x.ok), [true, true, true, true, true]);
+  assert.deepStrictEqual(many(member, ['me', 'day', 'kids', 'shop', 'staff', 'people']).out.map((x) => x.error || 'ok'), ['ok', 'ok', 'forbidden', 'forbidden', 'forbidden', 'forbidden']);
+  assert.deepStrictEqual(many(admin, ['addPerson', 'bootstrap', 'board', 'many', 'nothing']).out.map((x) => x.error), Array(5).fill('unknown_action'));
+  assert.strictEqual(app.post({ action: 'many', list: [{ action: 'day' }] }).error, 'signed_out');
+  const other = app.post({ action: 'many', session: member.session, list: [{ action: 'people', data: { session: admin.session, me: { role: 'admin' } } }] });
+  assert.strictEqual(other.out[0].error, 'forbidden', 'nobody borrows a role inside a look');
+});
+
+test('a look does not wait in line and reads no tab twice; the first look of a day, which lays out tasks, does it under the lock', () => {
+  const app = fresh(); const admin = firstAdmin(app);
+  app.post({ action: 'saveTask', session: admin.session, titleEn: 'Task', area: 'Home', category: 'Cleaning', frequency: 'daily', weight: 2, owner: admin.me.id });
+  const lock = app.ctx.LockService.getScriptLock(), real = app.ctx.LockService.getScriptLock; let held = 0;
+  app.ctx.LockService.getScriptLock = () => Object.assign({}, lock, { waitLock() { held++; } });
+  const reads = {}; Object.keys(app.sheets).forEach((n) => { const s = app.sheets[n], g = s.getDataRange; s.getDataRange = () => { reads[n] = (reads[n] || 0) + 1; return g(); }; });
+  const look = () => { held = 0; Object.keys(reads).forEach((n) => delete reads[n]); return app.post({ action: 'many', session: admin.session, list: [{ action: 'day' }, { action: 'kids' }, { action: 'upcoming' }] }); };
+  assert.ok(look().out[0].tasks.length); assert.strictEqual(held, 1);
+  assert.ok(look().out[0].tasks.length); assert.strictEqual(held, 0);
+  assert.deepStrictEqual(Object.keys(reads).filter((n) => reads[n] > 1), []);
+  app.ctx.LockService.getScriptLock = real;
+});
+
 console.log('\n' + passed + ' checks passed');

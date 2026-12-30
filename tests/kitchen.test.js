@@ -27,7 +27,7 @@ const line = (shop, item) => shop.list.find((r) => r.item === item);
 
 test('only admins reach the kitchen', () => {
   const { M } = house();
-  ['kitchen', 'saveDish', 'addToMenu', 'removeFromMenu', 'saveTemplate', 'useTemplate', 'removeTemplate', 'setStaple'].forEach((action) => {
+  ['kitchen', 'editTemplate', 'dayToTemplate', 'doTomorrow', 'setTurn', 'confirmMenu', 'saveDish', 'addToMenu', 'removeFromMenu', 'saveTemplate', 'useTemplate', 'removeTemplate', 'setStaple'].forEach((action) => {
     assert.strictEqual(M(action, { name: 'x', id: 'x' }).error, 'forbidden', action);
   });
 });
@@ -266,6 +266,101 @@ test('a picture of the groceries ticks off the list and tells the helper what to
   assert.deepStrictEqual(tasks.map((x) => [x.date, x.title, x.products.map((y) => y.name)]).sort(), [['2026-12-15', 'Lavar y cortar', ['Carrots']], ['2026-12-15', 'Poner en bolsitas para merienda', ['Corn chips']]]);
   assert.strictEqual(ok(A('readBought', { image: JPEG })).found.find((f) => f.name === 'Corn chips').home, 'bag');
   assert.strictEqual(M('readBought', { image: JPEG }).error, 'forbidden'); assert.strictEqual(A('putAway', { date: '2026-12-19', items: [{ item: carrots }] }).error, 'bad_date');
+});
+
+// ---- weeks ahead, editing a template, a whole day swiped (build 30)
+const week = (A, ok, w) => names(ok(A('kitchen', { week: w })));
+
+test('the weeks ahead are filled in from the templates in turn, eight of them, and only this week or next can be confirmed', () => {
+  const { A, ok, app, weekA } = rotation();
+  assert.deepStrictEqual(week(A, ok, '2026-12-27'), ['12-29 Salmon?']);
+  assert.deepStrictEqual(week(A, ok, '2027-01-03'), ['01-03 Hamburgers?', '01-05 Rice?', '01-05 Schnitzel?']);
+  assert.deepStrictEqual(week(A, ok, '2027-02-07'), ['02-09 Salmon?']);
+  assert.deepStrictEqual(week(A, ok, '2027-02-14'), [], 'the ninth week is not there yet');
+  const k = ok(A('kitchen', {}));
+  assert.strictEqual(k.all.filter((m) => m.proposed).length, 3 * 4 + 1 * 4, 'every week comes in one answer'); assert.strictEqual(k.templateOf['2027-01-03'], weekA);
+  assert.strictEqual(A('confirmMenu', { week: '2026-12-27' }).error, 'not_now');
+  ok(A('confirmMenu', { week: '2026-12-20' }));
+  app.at('2026-12-21T15:00:00Z'); assert.deepStrictEqual(week(A, ok, '2027-02-14'), ['02-14 Hamburgers?', '02-16 Rice?', '02-16 Schnitzel?']);
+});
+
+test('a template is changed by itself, and the weeks that still follow it change too; days changed by hand and confirmed weeks do not', () => {
+  const { A, ok, weekA, schnitzel, salmon, potatoes, rice, burgers } = rotation();
+  ok(A('confirmMenu', { week: '2026-12-20' }));
+  const tue = ok(A('kitchen', { week: '2027-01-03' })).menu.find((m) => m.dish === schnitzel);
+  ok(A('swapMenu', { id: tue.id, dish: burgers }));                                                  // January 5, by hand
+  ok(A('editTemplate', { id: weekA, op: 'swap', day: 2, meal: 'supper', dish: schnitzel, to: salmon }));
+  const v = ok(A('editTemplate', { id: weekA, op: 'add', day: 2, meal: 'supper', dish: potatoes }));
+  assert.deepStrictEqual(v.templates.find((x) => x.id === weekA).rows.filter((r) => r.day === 2).map((r) => r.dish).sort(), [salmon, rice, potatoes].sort());
+  assert.deepStrictEqual(week(A, ok, '2026-12-20'), ['12-20 Hamburgers', '12-22 Rice', '12-22 Schnitzel'], 'confirmed: stays');
+  assert.deepStrictEqual(week(A, ok, '2027-01-03'), ['01-03 Hamburgers?', '01-05 Hamburgers?', '01-05 Rice?'], 'changed by hand: stays');
+  assert.deepStrictEqual(week(A, ok, '2027-01-17'), ['01-17 Hamburgers?', '01-19 Rice?', '01-19 Salmon?', '01-19 Sweet potatoes?'], 'follows');
+  ok(A('editTemplate', { id: weekA, op: 'remove', day: 0, meal: 'supper', dish: burgers }));
+  assert.deepStrictEqual(week(A, ok, '2027-01-17'), ['01-19 Rice?', '01-19 Salmon?', '01-19 Sweet potatoes?']);
+  assert.strictEqual(ok(A('editTemplate', { id: weekA, op: 'name', name: 'Our first week' })).templates.find((x) => x.id === weekA).name, 'Our first week');
+  assert.strictEqual(A('editTemplate', { id: weekA, op: 'swap', day: 2, meal: 'supper', dish: burgers, to: salmon }).error, 'no_such_row');
+});
+
+test('a third week put in the rotation changes the weeks ahead; taking it out changes them back', () => {
+  const { A, ok, weekB, schnitzel, burgers } = rotation();
+  ok(A('confirmMenu', { week: '2026-12-20' }));
+  ok(A('addToMenu', { date: '2026-12-14', meal: 'supper', dish: burgers }));
+  const c = ok(A('saveTemplate', { week: '2026-12-13', name: 'Week 3' })).savedTemplate;
+  assert.deepStrictEqual(week(A, ok, '2027-01-03').length, 3);
+  ok(A('setTurn', { id: c, on: true }));
+  assert.deepStrictEqual(week(A, ok, '2026-12-27'), ['12-29 Salmon?']);
+  assert.deepStrictEqual(week(A, ok, '2027-01-03'), ['01-04 Hamburgers?']);
+  assert.deepStrictEqual(week(A, ok, '2027-01-10'), ['01-10 Hamburgers?', '01-12 Rice?', '01-12 Schnitzel?']);
+  ok(A('setTurn', { id: c, on: false }));
+  assert.deepStrictEqual(week(A, ok, '2027-01-03'), ['01-03 Hamburgers?', '01-05 Rice?', '01-05 Schnitzel?']);
+  ok(A('removeTemplate', { id: weekB }));
+  assert.deepStrictEqual(week(A, ok, '2026-12-27').length, 3, 'the one week that is left comes every week');
+});
+
+test('a whole day goes into a template: in place of what is there, or added to it', () => {
+  const { A, ok, weekA, weekB, salmon, potatoes, burgers } = rotation();
+  ok(A('addToMenu', { date: '2026-12-22', meal: 'supper', dish: potatoes }));
+  const day = (v, id) => v.templates.find((x) => x.id === id).rows.filter((r) => r.day === 2).length;
+  assert.strictEqual(day(ok(A('dayToTemplate', { id: weekB, date: '2026-12-22', add: true })), weekB), 4, 'salmon stays');
+  const v = ok(A('dayToTemplate', { id: weekB, date: '2026-12-22' }));
+  assert.strictEqual(day(v, weekB), 3); assert.ok(!v.templates.find((x) => x.id === weekB).rows.some((r) => r.dish === salmon));
+  assert.strictEqual(day(ok(A('dayToTemplate', { id: weekA, date: '2026-12-22' })), weekA), 3);
+  assert.deepStrictEqual(week(A, ok, '2026-12-27'), ['12-29 Rice?', '12-29 Schnitzel?', '12-29 Sweet potatoes?'], 'the weeks ahead follow');
+  assert.strictEqual(A('dayToTemplate', { id: weekA, date: '2026-12-24' }).error, 'empty_menu'); assert.ok(burgers);
+});
+
+test('a day of this week trades places with tomorrow, and its preparation moves with it', () => {
+  const { app, A, M, ok, ids, schnitzel, salmon, rice } = rotation();
+  ok(A('confirmMenu', { week: '2026-12-20' })); ok(A('addToMenu', { date: '2026-12-24', meal: 'supper', dish: salmon })); ok(A('addToMenu', { date: '2026-12-24', meal: 'school lunch', dish: rice }));
+  app.at('2026-12-22T15:00:00Z');                                              // Tuesday: tonight's schnitzel is put off
+  const maria = () => ok(M('day', {})).tasks.filter((x) => x.dish).map((x) => x.date.slice(5) + ' ' + x.title);
+  assert.deepStrictEqual(maria(), ['12-22 Limpiar y cortar el pollo']);
+  const before = ok(A('shop', {})).list.map((r) => r.item).sort();
+  const v = ok(A('doTomorrow', { date: '2026-12-22', meals: 'supper' }));
+  assert.strictEqual(v.movedTo, '2026-12-23'); assert.deepStrictEqual(names(v), ['12-20 Hamburgers', '12-23 Rice', '12-23 Schnitzel', '12-24 Rice', '12-24 Salmon']);
+  assert.deepStrictEqual(maria(), ['12-23 Limpiar y cortar el pollo']);
+  assert.deepStrictEqual(ok(A('shop', {})).list.map((r) => r.item).sort(), before, 'the shopping list is the same');
+  const w = ok(A('doTomorrow', { date: '2026-12-24', meals: 'supper' }));
+  assert.deepStrictEqual(names(w), ['12-20 Hamburgers', '12-23 Salmon', '12-24 Rice', '12-24 Rice', '12-24 Schnitzel'], 'lunch stays, the suppers trade'); assert.ok(ids && schnitzel);
+  assert.strictEqual(A('doTomorrow', { date: '2026-12-23', meals: 'supper' }).error, 'bad_date');
+});
+
+test('a day of another week is copied to tomorrow, in place of what was there; a Friday goes to Sunday', () => {
+  const { app, A, ok, chicken, potatoes } = rotation();
+  ok(A('addToMenu', { date: '2026-12-15', meal: 'supper', dish: potatoes }));
+  const v = ok(A('doTomorrow', { date: '2026-12-22', meals: 'all', week: '2026-12-13' }));                  // next Tuesday's, for tomorrow
+  assert.deepStrictEqual(names(v), ['12-15 Rice', '12-15 Schnitzel']); assert.ok(v.added.includes(chicken));
+  assert.deepStrictEqual(week(A, ok, '2026-12-20'), ['12-20 Hamburgers?', '12-22 Rice?', '12-22 Schnitzel?'], 'next week keeps its own');
+  const list = ok(A('shop', {})).list.map((r) => r.item); assert.ok(list.includes(chicken)); assert.strictEqual(list.length, 2, 'the sweet potatoes left the list');
+  app.at('2026-12-18T15:00:00Z');
+  assert.strictEqual(ok(A('kitchen', {})).nextDay, '2026-12-20'); assert.strictEqual(ok(A('doTomorrow', { date: '2026-12-15', meals: 'supper' })).movedTo, '2026-12-20');
+});
+
+test('preparation is laid out for this week and next only', () => {
+  const { A, ok, app } = rotation();
+  ok(A('day', {}));
+  const far = app.sheets.Schedule.rows.slice(1).filter((r) => String(r[2]) > '2026-12-26');
+  assert.strictEqual(far.length, 0, JSON.stringify(far));
 });
 
 console.log(passed + ' checks passed');

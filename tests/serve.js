@@ -12,10 +12,12 @@ const options = { props: { PASSPHRASE: 'open sesame', OPENAI_API_KEY: 'test' } }
 const app = load(options);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
+let slow = 0, trips = [];     // how long each trip takes, and which were made, for checks
 http.createServer((req, res) => {   // the back end
   res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.url === '/__state') return res.end(JSON.stringify({ feedback: app.sheets.Feedback.rows, notes: app.sheets['Voice notes'].rows, members: app.sheets.Members.rows, schedule: app.sheets.Schedule.rows, tasks: app.sheets.Tasks.rows }));
   if (req.url.startsWith('/__at?iso=')) { app.at(decodeURIComponent(req.url.slice(10))); return res.end('{}'); }   // the stand-in house's clock, for checks
+  if (req.url.startsWith('/__slow?ms=')) { slow = Number(req.url.slice(11)); const was = trips; trips = []; return res.end(JSON.stringify(was)); }
   if (req.url.startsWith('/__seen?text=')) { options.seen = decodeURIComponent(req.url.slice(13)); return res.end('{}'); }      // what the stand-in reads in the next picture
   if (req.url.startsWith('/__setting?')) { const q = new URLSearchParams(req.url.slice(11)); app.sheets.Settings.rows.push([q.get('key'), q.get('value')]); return res.end('{}'); }
   if (req.url === '/__rooms') {   // sample floors and rooms in the stand-in Rooms tab, for checks
@@ -26,7 +28,7 @@ http.createServer((req, res) => {   // the back end
   if (req.method === 'GET') return res.end(JSON.stringify(app.get()));
   let body = '';
   req.on('data', (c) => { body += c; });
-  req.on('end', () => res.end(JSON.stringify(app.raw(body))));
+  req.on('end', () => { const out = JSON.stringify(app.raw(body)); trips.push(JSON.parse(body).action); setTimeout(() => res.end(out), slow); });
 }).listen(8791);
 
 http.createServer((req, res) => {   // the screens

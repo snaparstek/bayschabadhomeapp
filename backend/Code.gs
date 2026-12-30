@@ -21,7 +21,7 @@
  * Nothing secret is stored in this file. The repository is public.
  */
 
-var BUILD = '29';
+var BUILD = '30';
 
 // Tab name -> header row. Mirrors section 5 of the spec.
 var TABS = {
@@ -122,25 +122,26 @@ var ROUTES = {
   recover:   { who: 'public', run: recover_ },
   setpin:    { who: 'public', run: setPin_ },
   signin:    { who: 'public', run: signIn_ },
-  me:        { who: 'any',    run: function (c) { return { ok: true, me: publicMember_(c.me) }; } },
+  me:        { who: 'any',    look: true, run: function (c) { return { ok: true, me: publicMember_(c.me) }; } },
   language:  { who: 'any',    run: setLanguage_ },
   signout:   { who: 'any',    run: signOut_ },
-  people:    { who: 'admin',  run: people_ },
+  people:    { who: 'admin',  look: true, run: people_ },
   addPerson: { who: 'admin',  run: addPerson_ },
   newLink:   { who: 'admin',  run: newLink_ },
   setActive: { who: 'admin',  run: setActive_ },
+  many:      { who: 'any',    look: true, run: many_ },
   feedback:  { who: 'admin',  run: function (c) { return saveFeedback_(c.body, c.me.name); }, ownLock: true },
   sayTask:   { who: 'admin',  run: sayTask_, ownLock: true },
   // tasks (build 8)
-  day:       { who: 'any',    run: day_ },
+  day:       { who: 'any',    look: true, run: day_ },
   done:      { who: 'any',    run: done_ },
   send:      { who: 'admin',  run: send_ },
   decide:    { who: 'admin',  run: decide_ },
-  tasks:     { who: 'admin',  run: tasksList_ },
+  tasks:     { who: 'admin',  look: true, run: tasksList_ },
   saveTask:  { who: 'admin',  run: saveTask_ },
   notDoneTo: { who: 'admin',  run: setNotDoneTo_ },
   // shopping (build 16): admins only; Maria does not see the shopping list
-  shop:      { who: 'admin',  run: shop_ },
+  shop:      { who: 'admin',  look: true, run: shop_ },
   shopAdd:   { who: 'admin',  run: shopAdd_ },
   shopRow:   { who: 'admin',  run: shopRow_ },
   saveItem:  { who: 'admin',  run: saveItem_ },
@@ -149,10 +150,10 @@ var ROUTES = {
   setAisle:  { who: 'admin',  run: setAisle_ },
   sayAisles: { who: 'admin',  run: sayAisles_, ownLock: true },
   // staff (build 21): her own hours and answers; the rate, pay and days off are for admins only
-  myWork:       { who: 'any',   run: myWork_ },
+  myWork:       { who: 'any',   look: true, run: myWork_ },
   logHours:     { who: 'any',   run: logHours_ },
   answerOffer:  { who: 'any',   run: answerOffer_ },
-  staff:        { who: 'admin', run: staff_ },
+  staff:        { who: 'admin', look: true, run: staff_ },
   setRate:      { who: 'admin', run: setRate_ },
   markPaid:     { who: 'admin', run: markPaid_ },
   offerHours:   { who: 'admin', run: offerHours_ },
@@ -161,10 +162,10 @@ var ROUTES = {
   addTimeOff:   { who: 'admin', run: addTimeOff_ },
   removeTimeOff: { who: 'admin', run: removeTimeOff_ },
   // "We're out of" (build 21): anyone signed in reports; admins approve
-  outOfItems:   { who: 'any',   run: outOfItems_ },
+  outOfItems:   { who: 'any',   look: true, run: outOfItems_ },
   outOf:        { who: 'any',   run: outOf_ },
   decideRequest: { who: 'admin', run: decideRequest_ },
-  kitchen:        { who: 'admin', run: kitchen_ },
+  kitchen:        { who: 'admin', look: true, run: kitchen_ },
   saveDish:       { who: 'admin', run: saveDish_ },
   addToMenu:      { who: 'admin', run: addToMenu_ },
   removeFromMenu: { who: 'admin', run: removeFromMenu_ },
@@ -175,12 +176,15 @@ var ROUTES = {
   confirmMenu:    { who: 'admin', run: confirmMenu_ },
   swapMenu:       { who: 'admin', run: swapMenu_ },
   setTurn:        { who: 'admin', run: setTurn_ },
+  editTemplate:   { who: 'admin', run: editTemplate_ },
+  dayToTemplate:  { who: 'admin', run: dayToTemplate_ },
+  doTomorrow:     { who: 'admin', run: doTomorrow_ },
   // pictures of products (build 29): the pictures themselves can be seen by anyone signed in, who already sees the names
-  pictures:       { who: 'any',   run: pictures_ },
+  pictures:       { who: 'any',   look: true, run: pictures_ },
   savePicture:    { who: 'admin', run: savePicture_ },
   readBought:     { who: 'admin', run: readBought_, ownLock: true },
   putAway:        { who: 'admin', run: putAway_ },
-  kids:            { who: 'admin',  run: kids_ },
+  kids:            { who: 'admin',  look: true, run: kids_ },
   giveStar:        { who: 'admin',  run: giveStar_ },
   takeStar:        { who: 'admin',  run: takeStar_ },
   saveProgramItem: { who: 'admin',  run: saveProgramItem_ },
@@ -194,30 +198,30 @@ var ROUTES = {
   makeDeviceLink:  { who: 'admin',  run: makeDeviceLink_ },
   stopDeviceLink:  { who: 'admin',  run: stopDeviceLink_ },
   setWelcome:      { who: 'admin',  run: setWelcome_ },
-  board:           { who: 'public', run: board_ },
-  records:         { who: 'admin',  run: records_ },
+  board:           { who: 'public', look: true, run: board_ },
+  records:         { who: 'admin',  look: true, run: records_ },
   saveRecord:      { who: 'admin',  run: saveRecord_ },
   removeRecord:    { who: 'admin',  run: removeRecord_ },
   recordDone:      { who: 'admin',  run: recordDone_ },
-  upcoming:        { who: 'admin',  run: upcoming_ },
-  manual:          { who: 'any',    run: manual_ },
-  trips:           { who: 'admin',  run: trips_ },
+  upcoming:        { who: 'admin',  look: true, run: upcoming_ },
+  manual:          { who: 'any',    look: true, run: manual_ },
+  trips:           { who: 'admin',  look: true, run: trips_ },
   saveTrip:        { who: 'admin',  run: saveTrip_ },
   packLine:        { who: 'admin',  run: packLine_ },
   saveTripTemplate: { who: 'admin', run: saveTripTemplate_ },
-  events:          { who: 'admin',  run: events_ },
+  events:          { who: 'admin',  look: true, run: events_ },
   saveEvent:       { who: 'admin',  run: saveEvent_ },
   removeEvent:     { who: 'admin',  run: removeEvent_ },
   saveEventTemplate: { who: 'admin', run: saveEventTemplate_ },
-  setups:          { who: 'admin',  run: setupsList_ },
+  setups:          { who: 'admin',  look: true, run: setupsList_ },
   saveSetup:       { who: 'admin',  run: saveSetup_, ownLock: true },
   removeSetup:     { who: 'admin',  run: removeSetup_ },
-  setupPhoto:      { who: 'any',    run: setupPhoto_ },
-  outLists:        { who: 'admin',  run: outLists_ },
-  listSources:     { who: 'admin',  run: listSources_ },
+  setupPhoto:      { who: 'any',    look: true, run: setupPhoto_ },
+  outLists:        { who: 'admin',  look: true, run: outLists_ },
+  listSources:     { who: 'admin',  look: true, run: listSources_ },
   saveOutList:     { who: 'admin',  run: saveOutList_ },
   removeOutList:   { who: 'admin',  run: removeOutList_ },
-  guests:          { who: 'admin',  run: guests_ },
+  guests:          { who: 'admin',  look: true, run: guests_ },
   saveGuest:       { who: 'admin',  run: saveGuest_ },
   importGuests:    { who: 'admin',  run: importGuests_ },
   planGuest:       { who: 'admin',  run: planGuest_ },
@@ -225,8 +229,30 @@ var ROUTES = {
   removeInvite:    { who: 'admin',  run: removeInvite_ },
   startInviting:   { who: 'admin',  run: startInviting_ },
   setSeats:        { who: 'admin',  run: setSeats_ },
-  guestHistory:    { who: 'admin',  run: guestHistory_ }
+  guestHistory:    { who: 'admin',  look: true, run: guestHistory_ }
 };
+
+/**
+ * What was read from the Sheet is kept for the rest of the same request, so no tab is read twice (build 30). A write forgets its tab.
+ * A request that only looks does not wait in line behind the others: it takes the lock only if it turns out to have something to
+ * write (the first look of a day lays out its tasks), and then it starts over.
+ */
+var read_ = {}, looking_ = false, mustWrite_ = false;
+function fresh_() { read_ = {}; mustWrite_ = false; }
+function valuesOf_(name) {
+  if (!read_[name]) {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    read_[name] = { sheet: sheet, values: sheet.getDataRange().getValues() };
+  }
+  return read_[name];
+}
+/** Called before anything is written. While only looking, nothing is. */
+function writing_(name) {
+  if (looking_) { mustWrite_ = true; throw new Error('needs the lock'); }
+  if (name) delete read_[name];
+}
+/** Waits for the lock, and forgets what was read before it was held. */
+function hold_(lock) { lock.waitLock(20000); fresh_(); }
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
@@ -236,18 +262,39 @@ function doPost(e) {
     var route = Object.prototype.hasOwnProperty.call(ROUTES, body.action) ? ROUTES[body.action] : null;
     if (!route) return json_({ ok: false, error: 'unknown_action' });
     var c = { body: body, props: PropertiesService.getScriptProperties() };
-    if (!route.ownLock) { lock.waitLock(20000); locked = true; }
-    if (route.who !== 'public') {
-      c.me = sessionMember_(c.props, body.session);
-      if (!c.me) return json_({ ok: false, error: 'signed_out' });
-      if (route.who === 'admin' && c.me.role !== 'admin') return json_({ ok: false, error: 'forbidden' });
+    fresh_();
+    if (route.look) {
+      var out = null;
+      looking_ = true;
+      try { out = answer_(route, c); } catch (err) { if (!mustWrite_) throw err; } finally { looking_ = false; }
+      if (!mustWrite_) return json_(out);
     }
-    return json_(route.run(c));
+    if (!route.ownLock) { hold_(lock); locked = true; }
+    return json_(answer_(route, c));
   } catch (err) {
     return json_({ ok: false, error: 'server', detail: String(err && err.message || err).slice(0, 200) });
   } finally {
     if (locked) { try { lock.releaseLock(); } catch (ignore) {} }
   }
+}
+/** Runs one action for whoever is asking, if they may ask for it. */
+function answer_(route, c) {
+  if (route.who !== 'public') {
+    if (!c.me) c.me = sessionMember_(c.props, c.body.session);
+    if (!c.me) return { ok: false, error: 'signed_out' };
+    if (route.who === 'admin' && c.me.role !== 'admin') return { ok: false, error: 'forbidden' };
+  }
+  return route.run(c);
+}
+/** Several looks in one trip, each allowed only to those who may ask for it on its own. The answers come back in the same order. */
+function many_(c) {
+  var list = Array.isArray(c.body.list) ? c.body.list.slice(0, 12) : [];
+  return { ok: true, out: list.map(function (x) {
+    var name = String(x && x.action || ''), route = Object.prototype.hasOwnProperty.call(ROUTES, name) ? ROUTES[name] : null;
+    if (!route || !route.look || route.who === 'public' || name === 'many') return { ok: false, error: 'unknown_action' };
+    try { return answer_(route, { body: Object.assign({}, x.data, { session: c.body.session }), props: c.props, me: c.me }); }
+    catch (err) { if (mustWrite_) throw err; return { ok: false, error: 'server', detail: String(err && err.message || err).slice(0, 200) }; }
+  }) };
 }
 
 /** Saves the audio to Drive and adds one row each to Voice notes and Feedback. */
@@ -286,7 +333,7 @@ function saveFeedback_(body, sender) {
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  hold_(lock);
   try {
     ss.getSheetByName('Voice notes').appendRow([id, plain_(from, 60), 'feedback', file ? file.getUrl() : '', plain_(words, 12000), '', problem || readBy_(), picture ? picture.getUrl() : '']);
     ss.getSheetByName('Feedback').appendRow([id, plain_(from, 60), now, plain_(screen, 60), id, '', words ? 'new' : 'new, not transcribed', '', '']);
@@ -403,8 +450,7 @@ function cleanName_(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').
 
 /** The Members tab as a list. A person is active only when the "active" cell says yes. */
 function members_() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Members');
-  var values = sheet.getDataRange().getValues();
+  var kept = valuesOf_('Members'), sheet = kept.sheet, values = kept.values;
   var head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
   var col = {};
   ['id', 'name', 'role', 'language', 'active'].forEach(function (n) {
@@ -525,10 +571,13 @@ function paused_(rec) {
 }
 
 /** A new id that no row in the list has yet: a letter, the time to the second, and four digits. */
+var idAt_ = { second: 0, text: '' };
 function newId_(letter, list) {
   var taken = {};
   list.forEach(function (x) { taken[x.id] = 1; });
-  var stamp = letter + Utilities.formatDate(new Date(now_()), 'America/New_York', 'yyMMddHHmmss');
+  var second = Math.floor(now_() / 1000);
+  if (idAt_.second !== second) { idAt_.second = second; idAt_.text = Utilities.formatDate(new Date(now_()), 'America/New_York', 'yyMMddHHmmss'); }
+  var stamp = letter + idAt_.text;
   for (;;) {
     var id = stamp + Math.floor(Math.random() * 9000 + 1000);
     if (!taken[id]) return id;
@@ -543,6 +592,7 @@ function addMemberRow_(m, name, role, language) {
   row[m.col.role] = role;
   row[m.col.language] = language;
   row[m.col.active] = 'yes';
+  writing_('Members');
   m.sheet.appendRow(row);
   return id;
 }
@@ -651,6 +701,7 @@ function setLanguage_(c) {
   var language = c.body.language === 'es' ? 'es' : (c.body.language === 'en' ? 'en' : '');
   if (!language) return fail_('bad_language');
   var m = members_();
+  writing_('Members');
   m.sheet.getRange(c.me.row, m.col.language + 1).setValue(language);
   c.me.language = language;
   return { ok: true, me: publicMember_(c.me) };
@@ -699,6 +750,7 @@ function setActive_(c) {
     var others = m.list.filter(function (p) { return p.id !== person.id && p.role === 'admin' && p.active && readAuth_(c.props, p.id); });
     if (!others.length) return fail_('last_admin');
   }
+  writing_('Members');
   m.sheet.getRange(person.row, m.col.active + 1).setValue(on ? 'yes' : 'no');
   if (!on) dropSessions_(c.props, person.id);
   return { ok: true };
@@ -717,9 +769,13 @@ function weekday_(iso) { return ((dayNum_(iso) + 4) % 7 + 7) % 7; }          // 
 function weekStart_(iso) { return addDays_(iso, -weekday_(iso)); }           // weeks run Sunday to Shabbos
 function isIso_(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && iso_(dayNum_(v)) === v; }
 /** A date cell as yyyy-MM-dd, whether the Sheet kept it as text or turned it into a date. */
+var zone_ = '', dayText_ = {};
+function zoneOf_() { return zone_ || (zone_ = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone()); }
+/** A date from the Sheet as "2026-12-29". Asked of Google once for each different one, because a tab holds the same days many times. */
+function dayOf_(v) { var k = v.getTime(); return dayText_[k] || (dayText_[k] = Utilities.formatDate(v, zoneOf_(), 'yyyy-MM-dd')); }
 function cellDate_(v) {
   if (Object.prototype.toString.call(v) === '[object Date]') {
-    return Utilities.formatDate(v, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+    return dayOf_(v);
   }
   v = String(v == null ? '' : v).trim().slice(0, 10);
   return isIso_(v) ? v : '';
@@ -787,19 +843,19 @@ function daysOf_(v) {
 function onDays_(frequency) { var own = custom_(frequency) || {}; return frequency === 'weekly' || frequency === 'monthly' || own.unit === 'weeks' || own.unit === 'months'; }   // months: the day in its one week (build 29)
 
 function table_(name, needed) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  var values = sheet.getDataRange().getValues();
+  var kept = valuesOf_(name), sheet = kept.sheet, values = kept.values;
   var head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
   var col = {};
   needed.forEach(function (n) {
     col[n] = head.indexOf(n);
     if (col[n] < 0) throw new Error('The ' + name + ' tab is missing the column "' + n + '"');
   });
-  return { sheet: sheet, col: col, width: head.length, values: values };
+  return { name: name, sheet: sheet, col: col, width: head.length, values: values };
 }
-function setCell_(t, row, name, value) { t.sheet.getRange(row, t.col[name] + 1).setValue(value); }
+function setCell_(t, row, name, value) { writing_(t.name); t.sheet.getRange(row, t.col[name] + 1).setValue(value); }
 function appendRows_(t, objects) {
   if (!objects.length) return;
+  writing_(t.name);
   var rows = objects.map(function (o) {
     var row = [];
     for (var i = 0; i < t.width; i++) row.push('');
@@ -936,7 +992,7 @@ function schedule_() {
       owner: String(v[t.col.owner] || '').trim(), original: String(v[t.col['original owner']] || '').trim(),
       from: String(v[t.col['carried from']] || '').trim(),
       status: String(v[t.col.status] || '').trim().toLowerCase(), decision: String(v[t.col['not-done decision']] || '').trim(),
-      doneOn: String(v[t.col['done at']] instanceof Date ? Utilities.formatDate(v[t.col['done at']], SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : v[t.col['done at']] || '').slice(0, 10)
+      doneOn: String(v[t.col['done at']] instanceof Date ? dayOf_(v[t.col['done at']]) : v[t.col['done at']] || '').slice(0, 10)
     });
   }
   return { t: t, list: list };
@@ -1422,7 +1478,7 @@ function sayTask_(c) {
   if (heard.text && !found.length) found = [{ title: heard.text }];     // not understood: keep the words as one task to fix by hand
 
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  hold_(lock);
   try {
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Voice notes')
       .appendRow([id, plain_(c.me.name, 60), 'quick add', file.getUrl(), plain_(heard.text, 5000), '', heard.text ? readBy_() : 'no: ' + heard.error, '']);
@@ -1747,7 +1803,7 @@ function timeOff_() {
 }
 /** A time of day as "HH:MM". The Sheet may hand back a time it read as a date. */
 function timeText_(v) {
-  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'HH:mm');
+  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, zoneOf_(), 'HH:mm');
   var m = /^(\d{1,2}):(\d{2})/.exec(String(v == null ? '' : v).replace(/^'/, '').trim());
   return m && +m[1] < 24 && +m[2] < 60 ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
 }
@@ -2058,7 +2114,7 @@ function menus_() {
   for (var r = 1; r < t.values.length; r++) {
     var v = t.values[r], id = String(v[t.col.id] || '').trim();
     if (id) list.push({ row: r + 1, id: id, date: cellDate_(v[t.col.date]), meal: cellText_(v[t.col['meal type']]).toLowerCase(), dish: String(v[t.col['dish id']] || '').trim(),
-      proposed: cellText_(v[t.col.status]).toLowerCase() === 'proposed' });
+      template: String(v[t.col['template id']] || '').trim(), proposed: cellText_(v[t.col.status]).toLowerCase() === 'proposed' });
   }
   return { t: t, list: list };
 }
@@ -2088,21 +2144,26 @@ function kitchenView_(week, extra) {
   var today = today_(), wk = weekStart_(isIso_(String(week || '')) ? String(week) : today), end = addDays_(wk, 6);
   var it = items_(), ds = dishes_().list, di = dishItems_().list, sh = shopping_().list, known = {}, preps = tasks_().list.filter(function (x) { return x.frequency === 'menu' && x.active && x.dish; });
   it.list.forEach(function (x) { known[x.id] = x; });
-  var lines = menuLines_().list;
+  var lines = menuLines_().list, mn = menus_(), byWeek = menuWeeks_(mn), added = {};
+  var here = weekStart_(today), from = addDays_(here, -14), to = addDays_(here, 7 * WEEKS_AHEAD + 6);
+  if (wk < from) from = wk;
+  if (end > to) to = end;
+  sh.forEach(function (r) { if (r.status === 'to buy' || r.status === 'bought') r.for.forEach(function (id) { (added[id] = added[id] || []).push(r.item); }); });
+  var line = function (m) { return { id: m.id, date: m.date, meal: m.meal, dish: m.dish, proposed: m.proposed, added: added[m.id] || [] }; };
   var view = {
-    ok: true, today: today, week: wk,
+    ok: true, today: today, week: wk, nextDay: nextWorkDay_(today),
+    nextMenu: mn.list.filter(function (m) { return m.date === nextWorkDay_(today); }).map(function (m) { return { meal: m.meal, dish: m.dish }; }),
+    all: mn.list.filter(function (m) { return m.date >= from && m.date <= to; }).map(line), from: from, to: to, templateOf: byWeek,
     dishes: ds.map(function (d) {
       return { id: d.id, name: d.name, nameEs: d.nameEs, course: d.course, meals: d.meals, notes: d.notes, active: d.active,
         ingredients: di.filter(function (g) { return g.dish === d.id && known[g.item]; }).map(function (g) { return { item: g.item, quantity: g.quantity }; }),
         preps: preps.filter(function (x) { return x.dish === d.id; }).map(function (x) { return { id: x.id, titleEn: x.titleEn, titleEs: x.titleEs, days: x.lead, owners: x.owner.split(/\s+/).filter(String) }; }) };
     }),
     people: members_().list.filter(function (m) { return m.active; }).map(function (m) { return { id: m.id, name: m.name, language: m.language }; }),
-    menu: menus_().list.filter(function (m) { return m.date >= wk && m.date <= end; }).map(function (m) {
-      return { id: m.id, date: m.date, meal: m.meal, dish: m.dish, proposed: m.proposed,
-        added: sh.filter(function (r) { return r.for.indexOf(m.id) > -1 && (r.status === 'to buy' || r.status === 'bought'); }).map(function (r) { return r.item; }) };
-    }),
+    menu: mn.list.filter(function (m) { return m.date >= wk && m.date <= end; }).map(line),
     templates: templates_().list.filter(function (x) { return x.kind === 'menu'; }).map(function (x) {
-      return { id: x.id, name: x.name, lastUsed: x.lastUsed, turn: x.turn, lines: lines.filter(function (l) { return l.template === x.id; }).length };
+      return { id: x.id, name: x.name, lastUsed: x.lastUsed, turn: x.turn, lines: lines.filter(function (l) { return l.template === x.id; }).length,
+        rows: lines.filter(function (l) { return l.template === x.id; }).map(function (l) { return { day: l.day, meal: l.meal, dish: l.dish }; }) };
     }),
     items: it.list.filter(function (x) { return x.active; }).map(function (x) {
       return { id: x.id, name: x.name, nameEs: x.nameEs, store: x.store, staple: x.staple, minimum: x.minimum, where: x.where, pic: x.pic };
@@ -2243,12 +2304,12 @@ function saveTemplate_(c) {
   }
   var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!old && !name) return fail_('bad_name');
-  var id;
+  var id, before = rotation_();
   if (old) {
     id = old.id;
     if (name) setCell_(tp.t, old.row, 'name', plain_(name, 60));
     setCell_(tp.t, old.row, 'made from', wk);
-    ml.list.forEach(function (l) { if (l.template === id) setCell_(ml.t, l.row, 'template id', ''); });
+    blank_(ml.t, 'template id', ml.list.filter(function (l) { return l.template === id; }));
   } else {
     id = newId_('M', tp.list);
     appendRows_(tp.t, [{ id: id, kind: 'menu', name: plain_(name, 60), 'made from': wk }]);
@@ -2258,6 +2319,7 @@ function saveTemplate_(c) {
   appendRows_(ml.t, lines.map(function (m) {
     return { 'template id': id, day: weekday_(m.date), 'meal type': m.meal, course: dishes[m.dish] ? dishes[m.dish].course : '', 'dish id': m.dish };
   }));
+  if (old) followTemplates_(before);
   return kitchenView_(wk, { savedTemplate: id });
 }
 /** Lays a template's dishes on a week, each on its day and meal, and puts their ingredients on the list. */
@@ -2270,8 +2332,11 @@ function useTemplate_(c) {
   dishes_().list.forEach(function (d) { if (d.active) active[d.id] = d; });
   if (waits_(mn, wk)) {
     // the week still waits for its yes: this template takes the place of what was proposed, and waits in its turn
-    mn.list = mn.list.filter(function (m) { if (!m.proposed || weekStart_(m.date) !== wk) return true; setCell_(mn.t, m.row, 'id', ''); return false; });
+    var off = mn.list.filter(function (m) { return m.proposed && weekStart_(m.date) === wk; });
+    blank_(mn.t, 'id', off);
+    mn.list = mn.list.filter(function (m) { return off.indexOf(m) < 0; });
     layLines_(mn, x.id, wk, active);
+    keepWeek_(mn, wk, x.id);
     setCell_(tp.t, x.row, 'last used', today_());
     return kitchenView_(wk, { added: [] });
   }
@@ -2279,22 +2344,26 @@ function useTemplate_(c) {
     var more = addMenuLine_(c, mn, sh, it, di, addDays_(wk, l.day), l.meal, active[l.dish], x.id);
     if (more) added = added.concat(more);
   });
+  if (!menuWeeks_(mn)[wk]) keepWeek_(mn, wk, x.id);
   setCell_(tp.t, x.row, 'last used', today_());
   return kitchenView_(wk, { added: added });
 }
 function removeTemplate_(c) {
   var b = c.body, tp = templates_(), x = tp.list.filter(function (t) { return t.id === String(b.id || '') && t.kind === 'menu'; })[0];
   if (!x) return fail_('no_such_template');
+  var before = rotation_(), ml = menuLines_();
   setCell_(tp.t, x.row, 'id', '');
-  var ml = menuLines_();
-  ml.list.forEach(function (l) { if (l.template === x.id) setCell_(ml.t, l.row, 'template id', ''); });
+  blank_(ml.t, 'template id', ml.list.filter(function (l) { return l.template === x.id; }));
+  followTemplates_(before);
   return kitchenView_(b.week);
 }
 // ---- the menu that comes round (owner, December 29, 2026; build 29)
 /**
- * Week templates given a turn come round in order: with two of them, every two weeks. This week's and next week's are laid out
- * by themselves and wait, marked "proposed", for an admin's yes. Until then any dish can be swapped, and nothing is on the shopping
- * list. The yes puts what the dishes need on the list. Settings: "menu rotation starts" (the first week of turn 1) and
+ * Week templates given a turn come round in order: with two of them, every two weeks. This week and the eight after it are laid out
+ * by themselves (owner, December 29, 2026; build 30) and wait, marked "proposed", for an admin's yes, which is given to this week or
+ * the next. Until then any dish can be swapped, and nothing is on the shopping list. The yes puts what the dishes need on the list.
+ * A week that waits follows its template: when the template or the rotation changes, so does every day in it that nobody changed by
+ * hand. The script property MENU_WEEKS holds which template each week was laid out from. Settings: "menu rotation starts" (the first week of turn 1) and
  * "menu shown to" (whose My day shows the menu; empty is every admin).
  */
 function settings_() {
@@ -2319,10 +2388,10 @@ function menuPeople_(set) {
 }
 function waits_(mn, wk) { return mn.list.some(function (m) { return m.proposed && m.date && weekStart_(m.date) === wk; }); }
 /** Writes a template's lines on a week as proposed, from today on, leaving alone a meal that already has something. */
-function layLines_(mn, templateId, wk, active) {
+function layLines_(mn, templateId, wk, active, lines) {
   var today = today_(), rows = [], had = {};
   mn.list.forEach(function (m) { had[m.date + '|' + m.meal] = 1; });
-  menuLines_().list.forEach(function (l) {
+  (lines || menuLines_().list).forEach(function (l) {
     var date = addDays_(wk, l.day);
     if (l.template !== templateId || !active[l.dish] || date < today || had[date + '|' + l.meal]) return;
     var id = newId_('U', mn.list);
@@ -2332,29 +2401,191 @@ function layLines_(mn, templateId, wk, active) {
   appendRows_(mn.t, rows);
   return rows.length;
 }
-/** Lays out this week and next from the rotation, once each. Returns the menu as it stands. */
-function proposeMenus_(c) {
-  var wk = weekStart_(today_()), weeks = [wk, addDays_(wk, 7)], seen = [], mn = menus_();
-  try { seen = JSON.parse(c.props.getProperty('MENU_WEEKS') || '[]'); } catch (e) { seen = []; }
-  var fresh = weeks.filter(function (w) { return seen.indexOf(w) < 0; });
-  if (!fresh.length) return mn;
-  var turns = templates_().list.filter(function (x) { return x.kind === 'menu' && x.turn > 0; }).sort(function (a, b) { return a.turn - b.turn; });
-  if (!turns.length) return mn;
-  var starts = settings_()['menu rotation starts'], active = {};
-  if (!isIso_(starts)) { starts = addDays_(wk, 7); setSetting_('menu rotation starts', starts); }
-  starts = weekStart_(starts);
-  dishes_().list.forEach(function (d) { if (d.active) active[d.id] = d; });
-  fresh.forEach(function (w) {
-    if (w < starts) return;
-    layLines_(mn, turns[Math.round((dayNum_(w) - dayNum_(starts)) / 7) % turns.length].id, w, active);
-    seen.push(w);
+var WEEKS_AHEAD = 8;
+/** Which template each week was laid out from: { week: template id }. Before build 30 it was only a list of the weeks. */
+function menuWeeks_(mn) {
+  var kept;
+  try { kept = JSON.parse(PropertiesService.getScriptProperties().getProperty('MENU_WEEKS') || '{}'); } catch (e) { kept = {}; }
+  if (!Array.isArray(kept)) return kept;
+  var out = {};
+  kept.forEach(function (w) {
+    var m = mn.list.filter(function (x) { return x.template && x.date && weekStart_(x.date) === w; })[0];
+    out[w] = m ? m.template : '';
   });
-  c.props.setProperty('MENU_WEEKS', JSON.stringify(seen.sort().slice(-20)));
+  return out;
+}
+function keepWeeks_(map) {
+  var out = {};
+  Object.keys(map).sort().slice(-40).forEach(function (w) { out[w] = map[w]; });
+  writing_();
+  PropertiesService.getScriptProperties().setProperty('MENU_WEEKS', JSON.stringify(out));
+}
+function keepWeek_(mn, wk, templateId) { var map = menuWeeks_(mn); map[wk] = templateId; keepWeeks_(map); }
+/** The rotation as it stands: the templates in it in order, the week it starts, and every template's lines. */
+function rotation_() {
+  var starts = settings_()['menu rotation starts'];
+  return { lines: menuLines_().list, starts: isIso_(starts) ? weekStart_(starts) : '',
+    turns: templates_().list.filter(function (x) { return x.kind === 'menu' && x.turn > 0; }).sort(function (a, b) { return a.turn - b.turn; }).map(function (x) { return x.id; }) };
+}
+function turnOf_(rot, wk) {
+  if (!rot.turns.length || !rot.starts || wk < rot.starts) return '';
+  return rot.turns[Math.round((dayNum_(wk) - dayNum_(rot.starts)) / 7) % rot.turns.length];
+}
+function activeDishes_() {
+  var out = {};
+  dishes_().list.forEach(function (d) { if (d.active) out[d.id] = d; });
+  return out;
+}
+/** Empties one column on many rows at once: how a line is taken out of a tab. */
+function blank_(t, col, list) {
+  var rows = list.map(function (x) { return x.row; }).filter(Boolean).sort(function (a, b) { return a - b; });
+  for (var i = 0; i < rows.length;) {
+    var n = 1;
+    while (rows[i + n] === rows[i] + n) n++;
+    var empty = [];
+    for (var k = 0; k < n; k++) empty.push(['']);
+    writing_(t.name);
+    t.sheet.getRange(rows[i], t.col[col] + 1, n, 1).setValues(empty);
+    i += n;
+  }
+}
+/** Lays out this week and the weeks ahead from the rotation, once each. Returns the menu as it stands. */
+function proposeMenus_(c) {
+  var wk = weekStart_(today_()), mn = menus_(), map = menuWeeks_(mn), fresh = [];
+  for (var i = 0; i <= WEEKS_AHEAD; i++) if (map[addDays_(wk, 7 * i)] === undefined) fresh.push(addDays_(wk, 7 * i));
+  if (!fresh.length) return mn;
+  var rot = rotation_();
+  if (!rot.turns.length) return mn;
+  if (!rot.starts) { rot.starts = addDays_(wk, 7); setSetting_('menu rotation starts', rot.starts); }
+  fresh = fresh.filter(function (w) { return w >= rot.starts; });
+  if (!fresh.length) return mn;
+  var active = activeDishes_();
+  fresh.forEach(function (w) { map[w] = turnOf_(rot, w); layLines_(mn, map[w], w, active, rot.lines); });
+  keepWeeks_(map);
   return menus_();
+}
+/**
+ * After a template or the rotation changed: each week that still waits follows, day by day. A day that is no longer as its template
+ * had it was changed by hand and stays as it is; so does a week given a template by hand when only the rotation changed.
+ */
+function followTemplates_(before) {
+  var mn = menus_(), map = menuWeeks_(mn), now = rotation_(), active = activeDishes_(), today = today_(), exists = {}, off = [], rows = [];
+  templates_().list.forEach(function (x) { exists[x.id] = 1; });
+  var dayOf = function (rot, id, d) { return rot.lines.filter(function (l) { return l.template === id && l.day === d && active[l.dish]; }); };
+  var keys = function (list) { return list.map(function (x) { return x.meal + '|' + x.dish; }).sort().join('\n'); };
+  Object.keys(map).forEach(function (w) {
+    if (w < weekStart_(today) || mn.list.some(function (m) { return !m.proposed && m.date && weekStart_(m.date) === w; })) return;
+    var was = map[w], is = was && was === turnOf_(before, w) && turnOf_(now, w) ? turnOf_(now, w) : was;
+    if (!is || !exists[is]) return;
+    for (var d = 0; d < 7; d++) {
+      var date = addDays_(w, d), want = dayOf(now, is, d), had = keys(dayOf(before, was, d));
+      if (date < today || keys(want) === had) continue;
+      var there = mn.list.filter(function (m) { return m.date === date; });
+      if (keys(there) !== had) continue;
+      off = off.concat(there);
+      want.forEach(function (l) {
+        var id = newId_('U', mn.list.concat(rows));
+        rows.push({ id: id, date: date, 'meal type': l.meal, course: active[l.dish].course, 'dish id': l.dish, 'template id': is, status: 'proposed' });
+      });
+    }
+    map[w] = is;
+  });
+  blank_(mn.t, 'id', off);
+  appendRows_(mn.t, rows);
+  keepWeeks_(map);
+}
+/** Changes a template itself: its name, or one dish on one of its days (added, swapped for another, or taken off). */
+function editTemplate_(c) {
+  var b = c.body, tp = templates_(), x = tp.list.filter(function (t) { return t.id === String(b.id || '') && t.kind === 'menu'; })[0];
+  if (!x) return fail_('no_such_template');
+  if (b.op === 'name') {
+    var name = String(b.name == null ? '' : b.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!name) return fail_('bad_name');
+    setCell_(tp.t, x.row, 'name', plain_(name, 60));
+    return kitchenView_(b.week);
+  }
+  var before = rotation_(), ml = menuLines_(), active = activeDishes_(), day = Number(b.day), meal = String(b.meal || ''), dish = String(b.dish || ''), to = String(b.to || '');
+  if (!(day >= 0 && day <= 6) || Math.round(day) !== day) return fail_('bad_date');
+  if (MEALS.indexOf(meal) < 0) return fail_('bad_meal');
+  var at = function (id) { return ml.list.filter(function (l) { return l.template === x.id && l.day === day && l.meal === meal && l.dish === id; }); };
+  if (b.op === 'add') {
+    if (!active[dish]) return fail_('no_such_dish');
+    if (at(dish).length) return kitchenView_(b.week, { already: true });
+    appendRows_(ml.t, [{ 'template id': x.id, day: day, 'meal type': meal, course: active[dish].course, 'dish id': dish }]);
+  } else {
+    var line = at(dish)[0];
+    if (!line) return fail_('no_such_row');
+    if (b.op === 'remove') blank_(ml.t, 'template id', at(dish));
+    else if (b.op === 'swap') {
+      if (!active[to]) return fail_('no_such_dish');
+      if (at(to).length) return kitchenView_(b.week, { already: true });
+      setCell_(ml.t, line.row, 'dish id', to);
+      setCell_(ml.t, line.row, 'course', active[to].course);
+    } else return fail_('bad_op');
+  }
+  followTemplates_(before);
+  return kitchenView_(b.week);
+}
+/** One day of the menu goes into a template, on its day of the week: in place of what the template has there, or added to it. */
+function dayToTemplate_(c) {
+  var b = c.body, date = String(b.date || ''), x = templates_().list.filter(function (t) { return t.id === String(b.id || '') && t.kind === 'menu'; })[0];
+  if (!x) return fail_('no_such_template');
+  if (!isIso_(date)) return fail_('bad_date');
+  var rows = menus_().list.filter(function (m) { return m.date === date; });
+  if (!rows.length) return fail_('empty_menu');
+  var before = rotation_(), ml = menuLines_(), day = weekday_(date), dishes = {};
+  dishes_().list.forEach(function (d) { dishes[d.id] = d; });
+  var same = function (a, l) { return a.meal === l.meal && a.dish === l.dish; };
+  var there = ml.list.filter(function (l) { return l.template === x.id && l.day === day; });
+  if (b.add !== true) blank_(ml.t, 'template id', there.filter(function (l) { return !rows.some(function (m) { return same(m, l); }); }));
+  appendRows_(ml.t, rows.filter(function (m) { return !there.some(function (l) { return same(m, l); }); }).map(function (m) {
+    return { 'template id': x.id, day: day, 'meal type': m.meal, course: dishes[m.dish] ? dishes[m.dish].course : '', 'dish id': m.dish };
+  }));
+  followTemplates_(before);
+  return kitchenView_(b.week || date);
+}
+/**
+ * A day's menu is made tomorrow (or, when tomorrow is Shabbos or Yom Tov, on the next day that is not). A day of the same week that
+ * is still to come trades places with it, meal by meal. A day of another week, or one that has passed, is copied, in place of what
+ * was there. Shabbos and Yom Tov meals stay where they are. The shopping list and the preparation follow.
+ */
+var WEEKDAY_MEALS = ['breakfast', 'school lunch', 'snack', 'lunch', 'supper'];
+function doTomorrow_(c) {
+  var b = c.body, date = String(b.date || ''), today = today_(), to = nextWorkDay_(today);
+  if (!isIso_(date) || date === to) return fail_('bad_date');
+  var mn = menus_(), meals = b.meals === 'all' ? WEEKDAY_MEALS : ['supper'];
+  var from = mn.list.filter(function (m) { return m.date === date && meals.indexOf(m.meal) > -1; });
+  if (!from.length) return fail_('empty_menu');
+  var there = mn.list.filter(function (m) { return m.date === to && from.some(function (f) { return f.meal === m.meal; }); }), added = [];
+  if (date >= today && weekStart_(date) === weekStart_(to)) {
+    from.forEach(function (m) { setCell_(mn.t, m.row, 'date', to); });
+    there.forEach(function (m) { setCell_(mn.t, m.row, 'date', date); });
+    againPreps_(from.concat(there), today);
+  } else {
+    var sh = shopping_(), it = items_(), di = dishItems_().list, active = activeDishes_();
+    from.forEach(function (m) {
+      var more = active[m.dish] ? addMenuLine_(c, mn, sh, it, di, to, m.meal, active[m.dish], '') : null;
+      if (more) added = added.concat(more);
+    });
+    var gone = there.filter(function (m) { return !from.some(function (f) { return f.meal === m.meal && f.dish === m.dish; }); });
+    gone.forEach(function (m) { takeOffFor_(sh, m.id, []); });
+    blank_(mn.t, 'id', gone);
+  }
+  return kitchenView_(b.week || date, { movedTo: to, added: added });
+}
+/** The preparation of dishes that changed days is laid out again: what is still open, and what was missed for a supper still to come. */
+function againPreps_(lines, today) {
+  var ids = {}, sc = schedule_();
+  lines.forEach(function (m) { ids[m.id] = 1; });
+  sc.list.forEach(function (r) {
+    if (!ids[r.from] || !((r.status === 'open' && r.date >= today) || r.status === 'not done')) return;
+    setCell_(sc.t, r.row, 'status', 'moved'); setCell_(sc.t, r.row, 'not-done decision', 'menu changed');
+  });
 }
 /** The yes to a week's menu: its dishes stand, and what they need goes on the list. */
 function confirmMenu_(c) {
   var wk = weekStart_(isIso_(String(c.body.week || '')) ? String(c.body.week) : today_()), today = today_();
+  if (wk > addDays_(weekStart_(today), 7)) return fail_('not_now');       // a week further ahead would fill the shopping list too early
   var mn = menus_(), mine = mn.list.filter(function (m) { return m.proposed && weekStart_(m.date) === wk; });
   if (!mine.length) return fail_('empty_menu');
   var sh = shopping_(), it = items_(), di = dishItems_().list, needs = {}, order = [], byId = {};
@@ -2407,9 +2638,12 @@ function takeOffFor_(sh, menuId, keep) {
 function setTurn_(c) {
   var tp = templates_(), x = tp.list.filter(function (t) { return t.id === String(c.body.id || '') && t.kind === 'menu'; })[0];
   if (!x) return fail_('no_such_template');
-  var on = tp.list.filter(function (t) { return t.turn > 0 && t !== x; }).sort(function (a, b) { return a.turn - b.turn; });
+  proposeMenus_(c);
+  var before = rotation_(), on = tp.list.filter(function (t) { return t.turn > 0 && t !== x; }).sort(function (a, b) { return a.turn - b.turn; });
   if (c.body.on === true) on.push(x); else setCell_(tp.t, x.row, 'turn', '');
   on.forEach(function (t, i) { if (t.turn !== i + 1 || t === x) setCell_(tp.t, t.row, 'turn', i + 1); });
+  followTemplates_(before);
+  proposeMenus_(c);
   return kitchenView_(c.body.week);
 }
 
@@ -2449,13 +2683,13 @@ function layOutMenu_(today, tasks, sc, activePeople, added, work) {
   var preps = tasks.filter(function (t) { return t.frequency === 'menu' && t.dish && t.active; });
   var old = sc.list.filter(function (r) { return /^U\d/.test(r.from) && r.date >= today; });
   if (!preps.length && !old.length) return;
-  var want = {}, spare = '';
+  var want = {}, spare = '', last = addDays_(weekStart_(today), 13);       // this week and next, like every task
   menus_().list.forEach(function (m) {
     if (!m.date || m.date < today) return;
     preps.forEach(function (t) {
       if (t.dish !== m.dish) return;
       var due = addDays_(m.date, -t.lead);
-      if (m.proposed && due >= weekStart_(m.date)) return;
+      if (due > last || (m.proposed && due >= weekStart_(m.date))) return;
       t.owner.split(/\s+/).forEach(function (who) {
         if (!activePeople[who]) return;
         var at = workingOnOrBefore_(due);
@@ -2553,7 +2787,7 @@ function readBought_(c) {
     found.push({ item: x ? x.id : '', name: x ? x.name : name, nameEs: x ? x.nameEs : '', pic: x ? x.pic : '', home: x ? x.home : '', onList: !!(x && onList_(sh, x.id)) });
   });
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  hold_(lock);
   try {
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Voice notes')
       .appendRow([id, plain_(c.me.name, 60), 'bought', '', plain_(found.map(function (f) { return f.name; }).join(', '), 5000), '', found.length ? readBy_() : 'no products seen', file.getUrl()]);
@@ -2715,6 +2949,7 @@ function seedWeek_(c, sh, it) {
     .map(function (x) { return { item: x, source: 'every week' }; }), '');
   seen.push(week);
   seen.sort();
+  writing_();
   c.props.setProperty('SHOP_WEEKS', JSON.stringify(seen.slice(-30)));
 }
 /** From the weekly lists of before: a product put on the list twice keeps its first row. */
@@ -2861,7 +3096,7 @@ function sayAisles_(c) {
   var found = heard.text ? understandAisles_(heard.text, store, items_().list.filter(function (x) { return x.active; })) : [];
 
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  hold_(lock);
   try {
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Voice notes')
       .appendRow([id, plain_(c.me.name, 60), 'aisles', file.getUrl(), plain_(heard.text, 5000), '', heard.text ? readBy_() : 'no: ' + heard.error, '']);

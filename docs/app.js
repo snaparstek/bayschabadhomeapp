@@ -78,6 +78,7 @@
     return svg;
   }
   var ICONS = {
+    pencil: ["M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z", "M14.5 6.5l3 3"],
     swap: ["M7 4L3 8l4 4", "M3 8h14", "M17 12l4 4-4 4", "M21 16H7"],
     round: ["M20 11a8 8 0 0 0-14.5-4L3 9", "M3 4v5h5", "M4 13a8 8 0 0 0 14.5 4L21 15", "M21 20v-5h-5"],
     camera: ["M4 8h3l2-3h6l2 3h3v11H4z", "M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"],
@@ -96,7 +97,14 @@
   };
 
   // ---- talking to the back end
+  var LOOKS = /^(me|who|many|day|tasks|shop|kitchen|kids|upcoming|records|people|staff|trips|events|setups|outLists|guests|outOfItems|manual|myWork|pictures|setupPhoto|guestHistory|listSources|board|language|feedback|sayTask|sayAisles|readBought)$/;
+  var changes = 0, onTheirWay = 0;          // how many changes were sent, and how many have not been answered yet
   function api(action, data) {
+    if (LOOKS.test(action)) return post(action, data);
+    changes++; onTheirWay++;
+    return post(action, data).then(function (j) { onTheirWay--; return j; }, function (e) { onTheirWay--; throw e; });
+  }
+  function post(action, data) {
     var body = { action: action };
     Object.keys(data || {}).forEach(function (k) { body[k] = data[k]; });
     if (!PUBLIC[action]) body.session = store.get("session") || "";
@@ -105,12 +113,85 @@
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j && j.error === "signed_out" && !PUBLIC[action]) {
-          store.del("session"); S.me = null; S.sheet = null;
+          store.del("session"); forgetViews(); S.me = null; S.sheet = null;
           start();
           throw new Error("signed_out");
         }
         return j || { ok: false, error: "failed" };
       });
+  }
+
+  // ---- quick screens (build 43): a screen opens at once with what it last showed and is refreshed behind it; several are asked for in one trip.
+  // What the screens last showed is kept on the phone, for the person signed in; pay, guests and their phone numbers are not.
+  var VIEWS = { day: "day", kids: "kids", upcoming: "upcoming", myWork: "work", tasks: "library", kitchen: "kitchen", shop: "shop", people: "people", staff: "staff", guests: "guests" };
+  var KEPT = ["day", "kids", "upcoming", "myWork", "tasks", "kitchen", "shop"], TODAYS = ["day", "kids", "upcoming", "myWork"];
+  var lookedAt = {};
+  function houseToday() { try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); } catch (e) { return ""; } }
+  function keepView(action) {
+    var v = S[VIEWS[action]];
+    if (!v || !S.me || KEPT.indexOf(action) < 0 || (action === "kids" && v.date !== v.today)) return;
+    store.set("view_" + action, JSON.stringify({ who: S.me.id, v: v }));
+  }
+  function recallViews() {
+    KEPT.forEach(function (action) {
+      var k = null;
+      try { k = JSON.parse(store.get("view_" + action) || "null"); } catch (e) {}
+      if (k && k.v && k.who === S.me.id && (TODAYS.indexOf(action) < 0 || k.v.today === houseToday())) S[VIEWS[action]] = k.v;
+    });
+  }
+  function forgetViews() {
+    Object.keys(VIEWS).forEach(function (action) { S[VIEWS[action]] = null; store.del("view_" + action); });
+    store.del("view_me"); lookedAt = {}; famKept = {}; S.family = null; S.plan = null; S.kWeek = ""; S.kidsDate = "";
+  }
+  function keepAll() { if (S.me) KEPT.forEach(keepView); }
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") keepAll(); });
+  window.addEventListener("pagehide", keepAll);
+  /** Puts an answer in its place. Says whether it is any different from what is showing. */
+  function take(action, j) {
+    if (!j || !j.ok || !S.me || (action === "kitchen" && !j.all)) return false;
+    var key = VIEWS[action], now = action === "people" ? j.people : j;
+    if (action === "kids") { if (S.kidsDate && S.kidsDate !== j.date) return false; S.kidsDate = j.date; }
+    if (action === "kitchen" && !S.kWeek) S.kWeek = j.week;
+    if (action === "myWork" && (!S.hoursForm || !S.hoursForm.date)) S.hoursForm = { date: j.today, hours: 0 };
+    lookedAt[action] = { at: Date.now(), changes: changes };
+    if (JSON.stringify(S[key]) === JSON.stringify(now)) return false;
+    S[key] = now;
+    keepView(action);
+    return true;
+  }
+  function askAll(list) {
+    var each = function () { return Promise.all(list.map(function (x) { return api(x[0], x[1]); })); };
+    if (list.length === 1) return each();
+    return api("many", { list: list.map(function (x) { return { action: x[0], data: x[1] || {} }; }) })
+      .then(function (j) { return j.ok ? j.out : (j.error === "unknown_action" ? each() : []); });      // a back end from before build 30
+  }
+  var held = false;
+  document.addEventListener("pointerdown", function () { held = true; }, true);
+  ["pointerup", "pointercancel"].forEach(function (n) { document.addEventListener(n, function () { held = false; }, true); });
+  function drawSoon() { if (held) setTimeout(drawSoon, 150); else render(); }           // not under a finger that is swiping
+  /**
+   * Looks at one or more screens: [[action, data], …]. An answer from before a change that was made meanwhile would undo it on the
+   * screen, so then it is asked for again. quiet: nobody asked for it, so the screen is drawn again only if something is different.
+   */
+  function look(list, quiet) {
+    var at = changes, unsettled = onTheirWay > 0;
+    return askAll(list).then(function (out) {
+      var late = unsettled || at !== changes, different = false;
+      list.forEach(function (x, i) { if (!(late && S[VIEWS[x[0]]]) && take(x[0], out[i])) different = true; });
+      if (!quiet || different) drawSoon();
+      return late ? lookAgain(list) : out;
+    });
+  }
+  function lookAgain(list) {
+    return new Promise(function (go) { setTimeout(go, 600); }).then(function () { return onTheirWay > 0 ? lookAgain(list) : look(list, true); });
+  }
+  /** Whether a screen was looked at a moment ago and nothing was changed since. */
+  function justLooked(action) { var l = lookedAt[action]; return !!l && !!S[VIEWS[action]] && l.changes === changes && Date.now() - l.at < 10000; }
+  function dayLooks(role) { return role === "admin" ? [["day"], ["kids", { date: "" }], ["upcoming"]] : [["day"], ["myWork"]]; }
+  function never() {}
+  /** Once My day is up, the other screens are fetched in one trip, so that they are there when they are opened. */
+  function lookAhead() {
+    if (S.me && S.me.role === "admin") setTimeout(function () { if (S.me) look([["tasks"], ["kitchen", { week: S.kWeek || "" }], ["shop"], ["people"], ["staff"], ["guests"]], true).catch(never); }, 400);
   }
   function errorText(j) {
     if (!j) return t("no_answer");
@@ -154,9 +235,10 @@
   function signedIn(j, key) {
     if (key) store.set("key", key);
     store.set("session", j.session);
-    S.me = j.me; setLang(j.me.language);
+    forgetViews();
+    S.me = j.me; setLang(j.me.language); store.set("view_me", JSON.stringify(j.me));
     S.pin = ""; S.firstPin = ""; S.note = ""; S.form = {}; S.tab = "day"; S.day = null; S.library = null;
-    show("home"); loadDay();
+    show("home"); loadDay().then(lookAhead);
   }
   // The opening screen (icon, name, "Building a home for Moshiach") stays up for at least a moment when the app opens.
   var openedAt = Date.now(), SPLASH_MS = 1200, splashDone = false;
@@ -177,10 +259,20 @@
     if (store.get("device")) return startBoard();
     if (!store.get("session") && waitingKey) { store.set("key", waitingKey); waitingKey = null; }   // nobody is signed in after all
     if (store.get("session")) {
-      api("me").then(function (j) {
-        if (j.ok) { S.me = j.me; setLang(j.me.language); show("home"); loadDay(); askAboutLink(); }
-        else show("offline");
-      }).catch(function (e) { if (e.message !== "signed_out") show("offline"); });
+      var was = null;
+      try { was = JSON.parse(store.get("view_me") || "null"); } catch (e) {}
+      if (was && was.id) { S.me = was; setLang(was.language); recallViews(); show("home"); } else was = null;
+      var first = [["me"]].concat(dayLooks(was ? was.role : "admin")), at = changes;
+      askAll(first).then(function (out) {
+        var me = out[0] && out[0].ok ? out[0].me : null;
+        if (!me) return was ? toast(t("no_answer")) : show("offline");
+        if (was && (was.id !== me.id || was.role !== me.role)) { forgetViews(); was = null; }
+        S.me = me; setLang(me.language); store.set("view_me", JSON.stringify(me));
+        if (at === changes) first.slice(1).forEach(function (x, n) { take(x[0], out[n + 1]); });
+        if (S.screen === "home") drawSoon(); else show("home");
+        if (at !== changes || (!S.work && me.role === "member")) loadDay();
+        askAboutLink(); lookAhead();
+      }).catch(function (e) { if (e.message === "signed_out") return; if (was) toast(t("no_answer")); else show("offline"); });
       return;
     }
     var key = store.get("key");
@@ -329,9 +421,9 @@
     return t(h < 12 ? "morning" : (h < 18 ? "afternoon" : "evening"), { name: S.me.name });
   }
   function loadDay() {
-    if (S.me && S.me.role === "member") loadWork();
-    if (S.me && S.me.role === "admin") { S.kidsDate = ""; loadKids(""); loadUpcoming(); }
-    return api("day").then(function (j) { if (j.ok) { S.day = j; render(); } }).catch(function () {});
+    if (!S.me) return Promise.resolve();
+    if (S.me.role === "admin") S.kidsDate = "";
+    return look(dayLooks(S.me.role)).catch(never);
   }
   function isBlue(area) { return area === "Bays Chabad"; }
   function niceDate(iso, opts) {
@@ -495,7 +587,7 @@
       el("div", { class: "card-top" }, el("h2", { text: t(v.today.length || v.tomorrow.length ? "on_the_menu" : "menu") })),
       lines(v.today),
       v.tomorrow.length ? [el("div", { class: "room", text: t("tomorrow") }), lines(v.tomorrow)] : null,
-      v.ask ? el("button", { class: "btn main-action wide", type: "button", text: t(v.askNext ? "confirm_next_week" : "confirm_this_week"), click: function () { S.kTab = "menu"; S.kWeek = v.ask; S.kitchen = null; goTab("kitchen"); } }) : null);
+      v.ask ? el("button", { class: "btn main-action wide", type: "button", text: t(v.askNext ? "confirm_next_week" : "confirm_this_week"), click: function () { S.kTab = "menu"; S.kWeek = v.ask; goTab("kitchen"); } }) : null);
   }
   function dayScreen() {
     var date = S.day ? withHeb(niceDate(S.day.today, { weekday: "long", month: "long", day: "numeric" }), S.day.today) : "";
@@ -555,9 +647,7 @@
     var names = days.map(dayShort).join(", ");
     return f === "weekly" ? t("every") + " " + names : base + " · " + names;
   }
-  function loadLibrary() {
-    return api("tasks").then(function (j) { if (j.ok) { S.library = j; render(); } }).catch(function () {});
-  }
+  function loadLibrary() { return look([["tasks"]]).catch(never); }
   function personName(id) {
     var list = (S.library && S.library.people) || (S.day && S.day.people) || [];
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name;
@@ -638,10 +728,7 @@
     if (!p.active) return t("off");
     return p.hasPin ? t("pin_set") : (p.hasLink ? t("link_waiting") : t("no_link"));
   }
-  function loadPeople() {
-    loadStaff();
-    return api("people").then(function (j) { if (j.ok) { S.people = j.people; render(); } }).catch(function () {});
-  }
+  function loadPeople() { return look([["people"], ["staff"]]).catch(never); }
   function peopleScreen() {
     var list = el("section", { class: "card" });
     (S.people || []).forEach(function (p) {
@@ -663,7 +750,7 @@
   // ---- guests (admins; build 39, from the plan): Bays Chabad, in blue
   var GUEST_MEALS = ["friday night", "shabbos lunch"];
   var INVITE_STATUS = ["planned", "to call", "accepted", "another week", "declined"];
-  function loadGuests() { return api("guests", {}).then(function (j) { if (j.ok) { S.guests = j; render(); } }).catch(function () {}); }
+  function loadGuests() { return look([["guests"]]).catch(never); }
   function guestDo(action, data, after) {
     S.busy = true; render();
     return api(action, data).then(function (j) {
@@ -785,8 +872,9 @@
 
   // ---- trips, events, setups and lists for others (admins; build 38, from the plan)
   var PLAN_KINDS = { trips: "trips", events: "events", setups: "setups", lists: "outLists" };
+  var famKept = {};           // each list as it last was, while the app is open
   function loadPlan(kind) {
-    return api(PLAN_KINDS[kind], {}).then(function (j) { if (j.ok && (S.famKind || "") === kind) { S.plan = j; render(); } }).catch(function () {});
+    return api(PLAN_KINDS[kind], {}).then(function (j) { if (j.ok) famKept[kind] = j; if (j.ok && (S.famKind || "") === kind) { S.plan = j; render(); } }).catch(function () {});
   }
   function planDo(action, data, after) {
     S.busy = true; render();
@@ -936,7 +1024,7 @@
   function loadFamily() {
     var kind = S.famKind || "appointments";
     if (PLAN_KINDS[kind]) return loadPlan(kind);
-    return api("records", { kind: kind }).then(function (j) { if (j.ok && j.kind === (S.famKind || "appointments")) { S.family = j; render(); } }).catch(function () {});
+    return api("records", { kind: kind }).then(function (j) { if (j.ok) famKept[kind] = j; if (j.ok && j.kind === (S.famKind || "appointments")) { S.family = j; render(); } }).catch(function () {});
   }
   function famDo(action, data, after) {
     S.busy = true; render();
@@ -969,7 +1057,7 @@
   function familyScreen() {
     var v = S.family, kind = S.famKind || "appointments";
     var bar = el("div", { class: "pills tiny scroll" });
-    FAM_KINDS.forEach(function (k) { bar.appendChild(el("button", { type: "button", "aria-pressed": String(k === kind), text: t("k_" + k), click: function () { S.famKind = k; S.family = null; S.plan = null; S.tripOpen = null; S.note = ""; render(); loadFamily(); } })); });
+    FAM_KINDS.forEach(function (k) { bar.appendChild(el("button", { type: "button", "aria-pressed": String(k === kind), text: t("k_" + k), click: function () { S.famKind = k; S.family = PLAN_KINDS[k] ? null : famKept[k] || null; S.plan = PLAN_KINDS[k] ? famKept[k] || null : null; S.tripOpen = null; S.note = ""; render(); loadFamily(); } })); });
     var done = { returns: "o_returned", appointments: "o_done", renewals: "renewed" }[kind];
     return [
       header(t("area_Family"), t("family_lists")),
@@ -1043,13 +1131,13 @@
     return out;
   }
   // On an admin's day: what is coming up across the lists.
-  function loadUpcoming() { return api("upcoming", {}).then(function (j) { if (j.ok) { S.upcoming = j; render(); } }).catch(function () {}); }
+  function loadUpcoming() { return look([["upcoming"]]).catch(never); }
   function upcomingCard() {
     var v = S.upcoming;
     if (!S.me || S.me.role !== "admin" || !v || !v.list.length) return null;
     return el("section", { class: "card span" }, el("div", { class: "card-top" }, el("h2", { text: t("coming_up") }), el("span", { class: "chip", text: String(v.list.length) })),
       v.list.map(function (r) {
-        return el("button", { class: "row plain", type: "button", click: function () { S.famKind = r.kind; S.family = null; goTab("family"); } },
+        return el("button", { class: "row plain", type: "button", click: function () { S.famKind = r.kind; S.family = famKept[r.kind] || null; goTab("family"); } },
           el("div", { class: "grow" }, el("div", { class: "title", text: r.title }), el("div", { class: "small quiet", text: [t("k_" + r.kind), r.type ? optName(r.type) : "", r.status === "to book" ? t("o_to_book") : ""].filter(Boolean).join(" · ") })),
           el("span", { class: "small strong", text: recWhen(r) }));
       }));
@@ -1089,9 +1177,7 @@
     var h = v && v.hour != null ? v.hour : Number(new Date().toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/New_York" }));
     return h < 12 ? "morning" : (h < 18 ? "after school" : "bedtime");
   }
-  function loadKids(date) {
-    return api("kids", { date: date || S.kidsDate || "" }).then(function (j) { if (j.ok) { S.kids = j; S.kidsDate = j.date; render(); } }).catch(function () {});
-  }
+  function loadKids(date) { return look([["kids", { date: date || S.kidsDate || "" }]]).catch(never); }
   function kidsDo(action, data, after) {
     S.busy = true; render();
     return api(action, Object.assign({ date: S.kidsDate || "" }, data)).then(function (j) {
@@ -1354,15 +1440,20 @@
   function byCourse(list) { return list.slice().sort(function (a, b) { return at(a) - at(b); }); function at(x) { var i = ON_PLATE.indexOf(x.course); return i < 0 ? 8 : i; } }
   function mealName(m) { return t("meal_" + m.replace(/ /g, "_")); }
   function courseName(c) { return c ? t("course_" + c) : t("course_other"); }
-  function loadKitchen() {
-    return api("kitchen", { week: S.kWeek || "" }).then(function (j) { if (j.ok) { S.kitchen = j; S.kWeek = j.week; render(); } }).catch(function () {});
+  function loadKitchen() { return look([["kitchen", { week: S.kWeek || "" }]]).catch(never); }
+  // A short word at the top of the screen, for something done further down on it.
+  var toastBox = el("div", { class: "toast", role: "status", hidden: true }), toastEnd = null;
+  document.body.appendChild(toastBox);
+  function toast(text) {
+    toastBox.textContent = text; toastBox.hidden = false;
+    clearTimeout(toastEnd); toastEnd = setTimeout(function () { toastBox.hidden = true; }, 5000);
   }
   function kitchenDo(action, data, after) {
     S.busy = true; render();
     data = Object.assign({ week: S.kWeek || "" }, data);
     return api(action, data).then(function (j) {
       S.busy = false;
-      if (j.ok && j.dishes) { S.kitchen = j; S.kWeek = j.week; }
+      if (j.ok && j.dishes && j.all) { S.kitchen = j; if (!S.kWeek) S.kWeek = j.week; }
       if (after) after(j); else if (!j.ok) S.note = errorText(j);
       render();
     }).catch(function () { S.busy = false; S.note = t("no_answer"); render(); });
@@ -1378,6 +1469,8 @@
     var main = tab === "dishes" ? [t("add_dish"), function () { openDish(null); }]
       : tab === "staples" ? [t("add_staple"), function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "stapleadd" }; render(); }]
       : [t("use_template"), function () { S.note = ""; S.sheet = { kind: "templates" }; render(); }];
+    var editing = tab === "menu" && v && v.templates.filter(function (x) { return x.id === S.kTpl; })[0];
+    if (editing) return [header(t("kitchen"), t("edit_template")), el("main", { class: "main with-nav" }, templateWeek(v, editing))];
     return [
       header(t("area_Family"), t("kitchen")),
       el("main", { class: "main with-nav" },
@@ -1386,53 +1479,88 @@
         v ? (tab === "dishes" ? dishList(v) : (tab === "staples" ? stapleList(v) : menuWeek(v))) : null)
     ];
   }
+  function weekShown() { var v = S.kitchen; return S.kWeek || addIso(v.today, -weekdayOf(v.today)); }
   function weekName(v) {
-    var now = addIso(v.today, -weekdayOf(v.today));
-    if (v.week === now) return t("this_week");
-    if (v.week === addIso(now, 7)) return t("next_week");
-    return t("week_of", { d: niceDate(v.week, { month: "short", day: "numeric" }) });
+    var now = addIso(v.today, -weekdayOf(v.today)), wk = weekShown();
+    if (wk === now) return t("this_week");
+    if (wk === addIso(now, 7)) return t("next_week");
+    return t("week_of", { d: niceDate(wk, { month: "short", day: "numeric" }) });
   }
   var SIDES = ["side", "salad", "soup"];
+  // One day's meals, on the menu or in a template. o: label (for the ear), sides (offer a side and a dessert), swap(line), add(meal, courses).
+  function dayMeals(rows, o) {
+    return MEALS.filter(function (m) { return rows.some(function (r) { return r.meal === m; }); }).map(function (meal) {
+      var mine = byCourse(rows.filter(function (r) { return r.meal === meal; }).map(function (r) { return Object.assign({ course: (kDish(r.dish) || {}).course }, r); }));
+      var add = function (key, courses) { return el("button", { type: "button", text: t(key), "aria-label": t(key + "_to", { d: o.label }), click: function () { o.add(meal, courses); } }); };
+      var sides = mine.filter(function (r) { return SIDES.indexOf(r.course) > -1; }).length, more = [];
+      if (meal === "supper" && o.sides) { if (sides < 2) more.push(add("add_side", SIDES)); if (!mine.some(function (r) { return r.course === "dessert"; })) more.push(add("add_dessert", ["dessert"])); }
+      return [el("div", { class: "room", text: mealName(meal) }), mine.map(function (r) {
+        var dish = kDish(r.dish), list = r.proposed || !r.added ? "" : addedText(r.added), lead = SIDES.indexOf(r.course) < 0;
+        return el("button", { class: "row plain dish-row", type: "button", "aria-label": t("swap_named", { dish: named(dish) }), click: function () { o.swap(r); } },
+          el("div", { class: "grow" }, el("div", { class: lead ? "title" : "side", text: named(dish) || "?" }), list ? el("div", { class: "small quiet", text: t("on_the_list", { items: list }) }) : null),
+          icon(ICONS.swap, 18));
+      }), more.length ? el("div", { class: "pills tiny more-dishes" }, more) : null];
+    });
+  }
+  function usualMeal(wd) { return wd === 5 ? "friday night" : (wd === 6 ? "shabbos lunch" : "supper"); }
+  function openMenuSheet(sheet, form) { S.note = ""; S.form = form; S.sheet = sheet; render(); }
+  function editTemplateOf(id) { S.note = ""; S.sheet = null; S.kTpl = id; window.scrollTo(0, 0); render(); }
+  // Swiping a whole day (owner, December 29, 2026): right to put it in a template, left to make it tomorrow. Tapping the day's name offers both.
+  var MOVES = ["breakfast", "school lunch", "snack", "lunch", "supper"];
+  function openDay(d, label, part) { openMenuSheet({ kind: "day", date: d, label: label, part: part }, { tpl: S.kitchen.templateOf[weekShown()] || (S.kitchen.templates[0] || {}).id || "" }); }
   function menuWeek(v) {
-    var go = function (n) { S.kWeek = addIso(v.week, n); loadKitchen(); };
-    var days = [], waiting = v.menu.filter(function (m) { return m.proposed; }).length;
-    for (var i = 0; i < 7; i++) days.push(addIso(v.week, i));
+    var wk = weekShown(), days = [];
+    var go = function (n) { S.kWeek = addIso(wk, n); S.note = ""; if (S.kWeek >= v.from && S.kWeek <= v.to) render(); else loadKitchen(); };
+    for (var i = 0; i < 7; i++) days.push(addIso(wk, i));
+    var menu = v.all.filter(function (m) { return m.date >= wk && m.date <= days[6]; }), waiting = menu.filter(function (m) { return m.proposed; }).length;
+    var tpl = v.templates.filter(function (x) { return x.id === v.templateOf[wk]; })[0], soon = wk <= addIso(v.today, 7 - weekdayOf(v.today));
     return [
       el("div", { class: "week-bar span" },
         el("button", { class: "btn round", type: "button", "aria-label": t("earlier_week"), click: function () { go(-7); } }, icon(["M15 6l-6 6 6 6"], 20)),
         el("h2", { text: weekName(v) }),
         el("button", { class: "btn round", type: "button", "aria-label": t("later_week"), click: function () { go(7); } }, icon(["M9 6l6 6-6 6"], 20))),
+      v.templates.length ? el("div", { class: "tpl-line span" }, tpl ? el("span", { class: "chip", text: tpl.name }) : null,
+        el("button", { class: "btn tiny-btn", type: "button", click: function () { editTemplateOf((tpl || v.templates[0]).id); } }, icon(ICONS.pencil, 15), el("span", { text: t("edit_template") }))) : null,
       S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
-      waiting ? el("section", { class: "card attention span" }, el("div", { class: "card-top" }, el("h2", { text: t("to_confirm") }), el("span", { class: "chip", text: t(waiting === 1 ? "one_dish" : "n_dishes", { n: waiting }) })),
+      waiting && soon ? el("section", { class: "card attention span" }, el("div", { class: "card-top" }, el("h2", { text: t("to_confirm") }), el("span", { class: "chip", text: t(waiting === 1 ? "one_dish" : "n_dishes", { n: waiting }) })),
         el("button", { class: "btn main-action wide", type: "button", disabled: S.busy, text: t("confirm_menu"), click: function () {
           kitchenDo("confirmMenu", {}, function (j) { S.note = !j.ok ? errorText(j) : (j.added.length ? t("added_to_list", { items: addedText(j.added) }) : t("menu_confirmed")); });
         } })) : null,
       days.map(function (d) {
-        var rows = v.menu.filter(function (m) { return m.date === d; });
-        var byMeal = MEALS.filter(function (m) { return rows.some(function (r) { return r.meal === m; }); });
+        var rows = menu.filter(function (m) { return m.date === d; });
         var label = withHeb(niceDate(d, { weekday: "long", day: "numeric" }), d);
-        return el("section", { class: "card" + (d === v.today ? " is-today" : "") },
-          el("div", { class: "card-top" }, el("h2", { text: label }),
-            el("button", { class: "btn round", type: "button", "aria-label": t("add_to_day", { d: label }), click: function () {
-              var wd = weekdayOf(d);
-              S.note = ""; S.form = { q: "", meal: wd === 5 ? "friday night" : (wd === 6 ? "shabbos lunch" : "supper") }; S.sheet = { kind: "menuadd", date: d, label: label }; render();
-            } }, icon(ICONS.plus, 20))),
-          byMeal.map(function (meal) {
-            var mine = byCourse(rows.filter(function (r) { return r.meal === meal; }).map(function (r) { return Object.assign({ course: (kDish(r.dish) || {}).course }, r); }));
-            var add = function (key, courses) {
-              return el("button", { type: "button", text: t(key), "aria-label": t(key + "_to", { d: label }), click: function () { S.note = ""; S.form = { q: "", meal: meal, courses: courses }; S.sheet = { kind: "menuadd", date: d, label: label }; render(); } });
-            };
-            var sides = mine.filter(function (r) { return SIDES.indexOf(r.course) > -1; }).length, more = [];
-            if (meal === "supper" && d >= v.today) { if (sides < 2) more.push(add("add_side", SIDES)); if (!mine.some(function (r) { return r.course === "dessert"; })) more.push(add("add_dessert", ["dessert"])); }
-            return [el("div", { class: "room", text: mealName(meal) }), mine.map(function (r) {
-              var dish = kDish(r.dish), list = r.proposed ? "" : addedText(r.added), lead = r.course === "main" || SIDES.indexOf(r.course) < 0;
-              return el("button", { class: "row plain dish-row" + (r.proposed ? " waiting" : ""), type: "button", "aria-label": t("swap_named", { dish: named(dish) }), click: function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "swap", line: r, label: label }; render(); } },
-                el("div", { class: "grow" }, el("div", { class: lead ? "title" : "side", text: named(dish) || "?" }), list ? el("div", { class: "small quiet", text: t("on_the_list", { items: list }) }) : null),
-                icon(ICONS.swap, 18));
-            }), more.length ? el("div", { class: "pills tiny more-dishes" }, more) : null];
-          }));
+        var toTpl = rows.length && v.templates.length ? function () { openDay(d, label, "template"); } : null;
+        var toNext = d !== v.nextDay && rows.some(function (r) { return MOVES.indexOf(r.meal) > -1; }) ? function () { openDay(d, label, "tomorrow"); } : null;
+        var card = el("section", { class: "card swipe-top" + (d === v.today ? " is-today" : "") },
+          el("div", { class: "card-top" }, toTpl || toNext ? el("h2", null, el("button", { class: "day-name", type: "button", text: label, click: function () { openDay(d, label, ""); } })) : el("h2", { text: label }),
+            el("button", { class: "btn round", type: "button", "aria-label": t("add_to_day", { d: label }), click: function () { openMenuSheet({ kind: "menuadd", date: d, label: label }, { q: "", meal: usualMeal(weekdayOf(d)) }); } }, icon(ICONS.plus, 20))),
+          dayMeals(rows, { label: label, sides: d >= v.today, swap: function (r) { openMenuSheet({ kind: "swap", line: r, label: label }, { q: "" }); },
+            add: function (meal, courses) { openMenuSheet({ kind: "menuadd", date: d, label: label }, { q: "", meal: meal, courses: courses }); } }));
+        return swipeBox(card, " day", toTpl && { go: toTpl, icon: icon(ICONS.pencil, 18), text: t("template") }, toNext && { go: toNext, icon: icon(["M5 12h14", "M13 6l6 6-6 6"], 18), text: nextName(v) });
       }),
-      v.menu.length ? el("button", { class: "btn wide span", type: "button", text: t("save_template"), click: function () { S.note = ""; S.form = { name: "", id: "" }; S.sheet = { kind: "savetemplate" }; render(); } }) : null
+      menu.length ? el("button", { class: "btn wide span", type: "button", text: t("save_template"), click: function () { S.note = ""; S.form = { name: "", id: "" }; S.sheet = { kind: "savetemplate" }; render(); } }) : null
+    ];
+  }
+  function nextName(v) { return v.nextDay === addIso(v.today, 1) ? t("tomorrow") : niceDate(v.nextDay, { weekday: "long" }); }
+  function dishNames(rows) { return byCourse(rows.map(function (r) { return Object.assign({}, kDish(r.dish)); })).map(named).filter(String).join(", "); }
+  // A template, day by day (owner, December 29, 2026). What is changed here also changes the weeks ahead that still follow it.
+  function templateWeek(v, x) {
+    var edit = function (day, op, data, after) { kitchenDo("editTemplate", Object.assign({ id: x.id, op: op, day: day }, data), after); };
+    return [
+      el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", text: t("done"), click: function () { S.kTpl = ""; S.note = ""; window.scrollTo(0, 0); render(); } })),
+      el("div", { class: "span" }, pills(v.templates.map(function (y) { return [y.id, y.name]; }), x.id, function (id) { S.kTpl = id; S.note = ""; render(); })),
+      el("input", { id: "tpl-rename-" + x.id, class: "span", type: "text", maxlength: "60", autocomplete: "off", "aria-label": t("name"), value: x.name, change: function (e) {
+        var name = e.target.value.trim();
+        if (name && name !== x.name) edit(0, "name", { name: name }); else render();
+      } }),
+      S.note && !S.sheet ? el("div", { class: "note span", role: "status", text: S.note }) : null,
+      [0, 1, 2, 3, 4, 5, 6].map(function (day) {
+        var label = niceDate("2026-12-" + (20 + day), { weekday: "long" }), rows = x.rows.filter(function (r) { return r.day === day; });
+        var add = function (meal, courses) { openMenuSheet({ kind: "menuadd", tpl: x.id, day: day, label: x.name + " · " + label }, { q: "", meal: meal, courses: courses }); };
+        return el("section", { class: "card" },
+          el("div", { class: "card-top" }, el("h2", { text: label }), el("button", { class: "btn round", type: "button", "aria-label": t("add_to_day", { d: label }), click: function () { add(usualMeal(day)); } }, icon(ICONS.plus, 20))),
+          dayMeals(rows, { label: label, sides: true, add: add, swap: function (r) { openMenuSheet({ kind: "swap", tpl: x.id, line: r, label: x.name + " · " + label }, { q: "" }); } }));
+      })
     ];
   }
   function dishList(v) {
@@ -1499,9 +1627,7 @@
     var a = niceDate(from, { month: "short", day: "numeric" });
     return from === to ? a : a + " – " + niceDate(to, { month: "short", day: "numeric" });
   }
-  function loadWork() {
-    return api("myWork").then(function (j) { if (j.ok) { S.work = j; if (!S.hoursForm || !S.hoursForm.date) S.hoursForm = { date: j.today, hours: 0 }; render(); } }).catch(function () {});
-  }
+  function loadWork() { return look([["myWork"]]).catch(never); }
   function workDo(action, data, after) {
     S.busy = true; render();
     return api(action, data).then(function (j) {
@@ -1570,9 +1696,7 @@
   }
 
   // For admins, under People: each staff member's hours and pay, rate, suggested hours and days off.
-  function loadStaff() {
-    return api("staff").then(function (j) { if (j.ok) { S.staff = j; render(); } }).catch(function () {});
-  }
+  function loadStaff() { return look([["staff"]]).catch(never); }
   function staffDo(action, data, after) {
     S.busy = true; render();
     return api(action, data).then(function (j) {
@@ -1649,9 +1773,7 @@
   function pcatAt(c) { var i = PCATS.indexOf(c); return i < 0 ? 99 : i; }
   function pcat(c) { var i = PCATS.indexOf(c); return i > -1 ? t("pcat_" + i) : (c || t("pcat_other")); }
   function kindOf(x) { return PCATS.indexOf(x.category) > -1 ? x.category : ""; }
-  function loadShop() {
-    return api("shop", {}).then(function (j) { if (j.ok) { S.shop = j; render(); } }).catch(function () {});
-  }
+  function loadShop() { return look([["shop"]]).catch(never); }
   // Every change answers with the screen as it now stands.
   function shopDo(action, data, after) {
     S.busy = true;
@@ -1755,11 +1877,16 @@
   // A row that can be swiped (owner, December 22, 2026): right to put the product on the list (or take it off again),
   // left to change its store. Buttons in the row and a tap on it still work; a swipe that does not go far enough springs back.
   function swipeRow(cls, content, onRight, onLeft, onTap, rightOff) {
-    var top = el("div", { class: "row swipe-top " + cls }, content);
-    var box = el("div", { class: "swipe" + (rightOff ? " right-off" : "") },
+    return swipeBox(el("div", { class: "row swipe-top " + cls }, content), rightOff ? " right-off" : "",
+      onRight && { go: onRight, icon: icon(rightOff ? ["M6 6l12 12", "M18 6L6 18"] : ICONS.plus, 18), text: t(rightOff ? "swipe_off" : "swipe_add") },
+      onLeft && { go: onLeft, icon: icon(ICONS.shop, 18), text: t("swipe_store") }, onTap);
+  }
+  function swipeBox(top, cls, right, left, onTap) {
+    var onRight = right && right.go, onLeft = left && left.go;
+    var box = el("div", { class: "swipe" + cls },
       el("div", { class: "swipe-under", "aria-hidden": "true" },
-        el("span", { class: "swipe-add" }, onRight ? [icon(rightOff ? ["M6 6l12 12", "M18 6L6 18"] : ICONS.plus, 18), el("span", { text: t(rightOff ? "swipe_off" : "swipe_add") })] : null),
-        el("span", { class: "swipe-store" }, onLeft ? [el("span", { text: t("swipe_store") }), icon(ICONS.shop, 18)] : null)),
+        el("span", { class: "swipe-add" }, right ? [right.icon, el("span", { text: right.text })] : null),
+        el("span", { class: "swipe-store" }, left ? [el("span", { text: left.text }), left.icon] : null)),
       top);
     var x0 = 0, y0 = 0, dx = 0, id = null, mode = "", swiped = false;
     top.addEventListener("pointerdown", function (e) { if (e.button > 0) return; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; mode = ""; });
@@ -2081,15 +2208,10 @@
   });
 
   function goTab(id) {
-    S.tab = id;
-    if (id === "people") loadPeople();
-    if (id === "tasks") loadLibrary();
-    if (id === "day") loadDay();
-    if (id === "shop") loadShop();
-    if (id === "kitchen") loadKitchen();
-    if (id === "children") loadKids();
-    if (id === "family") loadFamily();
-    if (id === "guests") loadGuests();
+    S.tab = id; S.kTpl = "";
+    var needs = { people: "staff", tasks: "tasks", day: "day", shop: "shop", kitchen: "kitchen", guests: "guests" }[id], load = { people: loadPeople, tasks: loadLibrary, day: loadDay, shop: loadShop, kitchen: loadKitchen, children: loadKids, family: loadFamily, guests: loadGuests }[id];
+    var other = id === "day" && S.kids && S.kids.date !== S.kids.today;               // another day of the children's stars was open
+    if (load && (other || !needs || !justLooked(needs))) load();
     render();
   }
   // On a computer the bottom bar is replaced by a bar across the top (see app.css); both are drawn, one is shown.
@@ -2129,11 +2251,11 @@
         el("label", { text: t("language") }),
         pills([["en", "English"], ["es", "Español"]], S.lang, function (lang) {
           setLang(lang); render();
-          api("language", { language: lang }).then(function (j) { if (j.ok) S.me = j.me; }).catch(function () {});
+          api("language", { language: lang }).then(function (j) { if (j.ok) { S.me = j.me; store.set("view_me", JSON.stringify(j.me)); } }).catch(function () {});
         }),
         el("div", { class: "btn-row" },
           el("button", { class: "btn", type: "button", text: t("sign_out"), click: function () {
-            api("signout").catch(function () {}).then(function () { store.del("session"); S.me = null; S.sheet = null; S.people = null; start(); });
+            api("signout").catch(function () {}).then(function () { store.del("session"); forgetViews(); S.me = null; S.sheet = null; start(); });
           } }),
           el("button", { class: "btn main-action", type: "button", text: t("close"), click: closeSheet }))
       ];
@@ -2170,7 +2292,7 @@
           el("button", { class: "btn", type: "button", text: t("switch_to"), click: function () {
             api("signout").catch(function () {}).then(function () {
               store.del("session"); store.set("key", sh.key);
-              S.me = null; S.sheet = null; S.people = null; S.day = null; S.library = null; show("loading"); start();
+              forgetViews(); S.me = null; S.sheet = null; show("loading"); start();
             });
           } }),
           el("button", { class: "btn main-action", type: "button", text: t("stay_as", { name: S.me.name }), click: closeSheet }))
@@ -2606,7 +2728,7 @@
       dishes.sort(function (a, b) { return named(a).localeCompare(named(b)); });
       var exact = kv.dishes.some(function (d) { return d.name.toLowerCase() === mq || (d.nameEs || "").toLowerCase() === mq; });
       var put = function (d) {
-        kitchenDo("addToMenu", { date: sh.date, meal: mf.meal, dish: d.id }, function (j) {
+        kitchenDo(sh.tpl ? "editTemplate" : "addToMenu", { id: sh.tpl, op: "add", day: sh.day, date: sh.date, meal: mf.meal, dish: d.id }, function (j) {
           S.note = !j.ok ? errorText(j) : (j.already ? t("already_on_menu") : (j.added && j.added.length ? t("added_to_list", { items: addedText(j.added) }) : t("put_on")));
         });
       };
@@ -2619,13 +2741,47 @@
           return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("put_on_menu", { dish: named(d) }), click: function () { put(d); } },
             el("span", { class: "grow title", text: named(d) }), icon(ICONS.plus, 20));
         }),
-        mq && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_dish_named", { name: mf.q.trim() }), click: function () { openDish(null, { name: mf.q.trim(), date: sh.date, meal: mf.meal, label: sh.label, course: mf.courses ? mf.courses[0] : "" }); } }) : null,
+        mq && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_dish_named", { name: mf.q.trim() }), click: function () { openDish(null, { name: mf.q.trim(), date: sh.date, tpl: sh.tpl, day: sh.day, meal: mf.meal, label: sh.label, course: mf.courses ? mf.courses[0] : "" }); } }) : null,
         el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
+      ];
+    }
+    if (sh.kind === "day") {
+      var dk = S.kitchen, ds = S.form, wdNow = weekdayOf(sh.date), dayRows = dk.all.filter(function (m) { return m.date === sh.date; });
+      var chosen = dk.templates.filter(function (x) { return x.id === ds.tpl; })[0];
+      var movable = dayRows.filter(function (r) { return MOVES.indexOf(r.meal) > -1; }), hasSupper = movable.some(function (r) { return r.meal === "supper"; });
+      var intoTpl = function (add) {
+        kitchenDo("dayToTemplate", { id: ds.tpl, date: sh.date, add: add }, function (j) { if (!j.ok) { S.note = errorText(j); return; } S.sheet = null; S.form = {}; S.note = ""; toast(t("template_updated", { name: chosen.name })); });
+      };
+      var makeNext = function (meals) {
+        kitchenDo("doTomorrow", { date: sh.date, meals: meals }, function (j) {
+          if (!j.ok) { S.note = errorText(j); return; }
+          S.sheet = null; S.form = {}; S.note = "";
+          toast(niceDate(j.movedTo, { weekday: "long" }) + ": " + dishNames(j.nextMenu.filter(function (m) { return meals === "all" || m.meal === "supper"; })));
+        });
+      };
+      return [
+        el("h2", { text: sh.label }),
+        sh.part !== "tomorrow" && dk.templates.length ? [
+          el("div", { class: "room", text: t("template") }),
+          pills(dk.templates.map(function (x) { return [x.id, x.name]; }), ds.tpl, function (id) { ds.tpl = id; render(); }),
+          chosen ? el("div", { class: "small quiet", text: niceDate(sh.date, { weekday: "long" }) + ": " + (dishNames(chosen.rows.filter(function (r) { return r.day === wdNow; })) || "–") }) : null,
+          el("div", { class: "btn-row" },
+            el("button", { class: "btn", type: "button", disabled: S.busy || !chosen, text: t("add_to_template"), click: function () { intoTpl(true); } }),
+            el("button", { class: "btn main-action", type: "button", disabled: S.busy || !chosen, text: t("update_template"), click: function () { intoTpl(false); } }))] : null,
+        sh.part !== "template" && sh.date !== dk.nextDay && movable.length ? [
+          el("div", { class: "room", text: dk.nextDay === addIso(dk.today, 1) ? t("make_it") : t("make_it_on", { d: nextName(dk) }) }),
+          el("div", { class: "small quiet", text: niceDate(dk.nextDay, { weekday: "long", day: "numeric" }) + ": " + (dishNames(dk.nextMenu) || "–") }),
+          el("div", { class: "btn-row" },
+            hasSupper ? el("button", { class: "btn main-action", type: "button", disabled: S.busy, text: t("meal_supper"), click: function () { makeNext("supper"); } }) : null,
+            movable.some(function (r) { return r.meal !== "supper"; }) ? el("button", { class: "btn" + (hasSupper ? "" : " main-action"), type: "button", disabled: S.busy, text: t("whole_day"), click: function () { makeNext("all"); } }) : null)] : null,
+        el("div", { class: "note", role: "status", text: S.note }),
+        el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })
       ];
     }
     if (sh.kind === "swap") {
       var line = sh.line, was = kDish(line.dish), wq = (S.form.q || "").trim().toLowerCase(), group = was && SIDES.indexOf(was.course) > -1 ? SIDES : (was ? [was.course] : []);
-      var there = S.kitchen.menu.filter(function (m) { return m.date === line.date && m.meal === line.meal; }).map(function (m) { return m.dish; });
+      var tplNow = sh.tpl ? S.kitchen.templates.filter(function (x) { return x.id === sh.tpl; })[0] : null;
+      var there = (tplNow ? tplNow.rows.filter(function (m) { return m.day === line.day && m.meal === line.meal; }) : S.kitchen.all.filter(function (m) { return m.date === line.date && m.meal === line.meal; })).map(function (m) { return m.dish; });
       var others = S.kitchen.dishes.filter(function (d) { return d.active && there.indexOf(d.id) < 0 && (wq ? (d.name + " " + (d.nameEs || "")).toLowerCase().indexOf(wq) > -1 : (!d.meals.length || d.meals.indexOf(line.meal) > -1) && group.indexOf(d.course) > -1); })
         .sort(function (a, b) { return named(a).localeCompare(named(b)); });
       var swapped = function (j) { if (!j.ok) { S.note = errorText(j); return; } S.sheet = null; S.form = {}; S.note = j.added && j.added.length ? t("added_to_list", { items: addedText(j.added) }) : ""; };
@@ -2633,13 +2789,19 @@
         el("h2", { text: named(was) || "?" }),
         el("div", { class: "small quiet", text: sh.label + " · " + mealName(line.meal) }),
         el("div", { class: "btn-row" },
-          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("swipe_off"), "aria-label": t("take_off_menu", { dish: named(was) }), click: function () { kitchenDo("removeFromMenu", { id: line.id }, swapped); } }),
+          el("button", { class: "btn", type: "button", disabled: S.busy, text: t("swipe_off"), "aria-label": t("take_off_menu", { dish: named(was) }), click: function () {
+            if (sh.tpl) kitchenDo("editTemplate", { id: sh.tpl, op: "remove", day: line.day, meal: line.meal, dish: line.dish }, swapped);
+            else kitchenDo("removeFromMenu", { id: line.id }, swapped);
+          } }),
           was ? el("button", { class: "btn", type: "button", text: t("open_dish"), click: function () { openDish(was); } }) : null),
         el("div", { class: "room", text: t("swap_for") }),
         el("input", { id: "swap-q", type: "text", maxlength: "80", autocomplete: "off", "aria-label": t("search"), placeholder: t("search"), value: S.form.q || "", input: function (e) { S.form.q = e.target.value; render(); } }),
         el("div", { class: "note", role: "status", text: S.note }),
         others.slice(0, 40).map(function (d) {
-          return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("swap_for_named", { dish: named(d) }), click: function () { kitchenDo("swapMenu", { id: line.id, dish: d.id }, swapped); } },
+          return el("button", { class: "row plain", type: "button", disabled: S.busy, "aria-label": t("swap_for_named", { dish: named(d) }), click: function () {
+            if (sh.tpl) kitchenDo("editTemplate", { id: sh.tpl, op: "swap", day: line.day, meal: line.meal, dish: line.dish, to: d.id }, swapped);
+            else kitchenDo("swapMenu", { id: line.id, dish: d.id }, swapped);
+          } },
             el("span", { class: "grow title", text: named(d) }), icon(ICONS.swap, 18));
         }),
         el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })
@@ -2701,9 +2863,9 @@
               ingredients: df.ings.map(function (g) { return g.item ? { item: g.item, quantity: g.quantity } : { name: g.name, quantity: g.quantity }; }),
               preps: df.preps.map(function (p) { return { id: p.id, titleEn: p.titleEn, titleEs: p.titleEs, days: p.days, owners: p.owners }; }) }, function (j) {
               if (!j.ok) { S.note = errorText(j); return; }
-              if (after && after.date) {
-                S.form = { q: "", meal: after.meal }; S.sheet = { kind: "menuadd", date: after.date, label: after.label };
-                kitchenDo("addToMenu", { date: after.date, meal: after.meal, dish: j.saved }, function (k) {
+              if (after && (after.date || after.tpl)) {
+                S.form = { q: "", meal: after.meal }; S.sheet = { kind: "menuadd", date: after.date, tpl: after.tpl, day: after.day, label: after.label };
+                kitchenDo(after.tpl ? "editTemplate" : "addToMenu", { id: after.tpl, op: "add", day: after.day, date: after.date, meal: after.meal, dish: j.saved }, function (k) {
                   S.note = !k.ok ? errorText(k) : (k.added && k.added.length ? t("added_to_list", { items: addedText(k.added) }) : t("put_on"));
                 });
               } else { S.sheet = null; S.form = {}; }
@@ -3254,6 +3416,8 @@
     drawing = true;
     root.textContent = "";
     addKid(root, parts);
+    var empty = S.screen === "home" && S.me && { day: "day", tasks: "library", kitchen: "kitchen", shop: "shop", children: "kids", guests: "guests", people: "people", family: PLAN_KINDS[S.famKind || "appointments"] ? "plan" : "family" }[S.tab];
+    if (empty && !S[empty] && root.querySelector("main")) [1, 2].forEach(function () { root.querySelector("main").appendChild(el("div", { class: "card soon", "aria-hidden": "true" })); });
     setWheels(root);
     Array.prototype.forEach.call(root.querySelectorAll("[data-width]"), function (bar) { bar.style.width = bar.getAttribute("data-width") + "%"; });
     Array.prototype.forEach.call(root.querySelectorAll("[data-kid]"), function (x) { x.style.setProperty("--kid", x.getAttribute("data-kid")); });
