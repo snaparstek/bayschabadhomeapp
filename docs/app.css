@@ -414,3 +414,6 @@ body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-presse
 .row-btn { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; }
 .link-btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 #receipt-date { width: 100%; }
+/* build 48 (January 1, 2027): on the shopping list the main button is a plus with no words, and each store's card has its own small plus */
+.btn-row > .btn.plus-only > svg { margin-right: 0; vertical-align: middle; }
+.btn.card-plus { min-height: 40px; width: 40px; padding: 0; display: flex; align-items: center; justify-content: center; border-width: 1px; }

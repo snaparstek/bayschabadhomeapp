@@ -1924,10 +1924,10 @@
   }
   function bySort(a, b) { return (pcatAt(a.category) - pcatAt(b.category)) || itemName(a).localeCompare(itemName(b)); }
   function byRow(a, b) { return bySort(itemOf(a.item) || {}, itemOf(b.item) || {}); }
-  function openItem(x, name, addTo) {
+  function openItem(x, name, addTo, storeName) {
     S.note = "";
     S.form = x ? { id: x.id, name: x.name, nameEs: x.nameEs, category: x.category, store: x.store, backup: x.backup, quantity: x.quantity, everyWeek: x.everyWeek, active: x.active, aisle: aisleAt(x, x.store), newAisle: "" }
-      : { name: name || "", nameEs: "", category: "Pantry", store: "", backup: "", quantity: "", everyWeek: false, active: true, addTo: !!addTo, aisle: "", newAisle: "" };
+      : { name: name || "", nameEs: "", category: "Pantry", store: storeName || "", backup: "", quantity: "", everyWeek: false, active: true, addTo: !!addTo, aisle: "", newAisle: "" };
     S.sheet = { kind: "item" }; render();
   }
   function savePic(id, data) {
@@ -2155,7 +2155,8 @@
     return null;
   }
   // Swipe right (or the round button) puts a product on the list; on the list already, it takes it off again.
-  function toggleOnList(x) {
+  // Added from one store's own plus (build 48), it goes on that store's list.
+  function toggleOnList(x, at) {
     var r = rowOf(x.id);
     if (r && !r.bought) {
       S.shop.list = S.shop.list.filter(function (y) { return y !== r; });
@@ -2163,10 +2164,10 @@
       S.note = t("taken_off", { name: itemName(x) }); render();               // show it at once, then tell the back end
       return shopDo("shopOff", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } });
     }
-    if (r) { r.bought = false; r.next = false; } else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: x.store, bought: false, next: false, notFoundAt: [] });
+    if (r) { r.bought = false; r.next = false; if (at) r.store = at; } else S.shop.list.push({ id: "", item: x.id, quantity: x.quantity, store: at || x.store, bought: false, next: false, notFoundAt: [] });
     S.note = t("added", { name: itemName(x) }); render();
     adding[x.id] = (adding[x.id] || 0) + 1;
-    shopDo("shopAdd", { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } }).then(function () { adding[x.id]--; saveTyped(); });
+    shopDo("shopAdd", at ? { item: x.id, store: at } : { item: x.id }, function (j) { if (!j.ok) { S.note = errorText(j); loadShop(); } }).then(function () { adding[x.id]--; saveTyped(); });
   }
   // How many, on a product's row once it is on the list (owner, December 22, 2026: a place for an amount when adding; then,
   // the same day: a little wheel of numbers that scrolls up and down, and tapped twice it opens the keyboard).
@@ -2312,15 +2313,17 @@
   }
   // A product in the products list or the Add panel: swipe right to put it on the list or take it off, left to change its store.
   // Once it is on the list, its row has a small wheel for how many.
-  function productRow(x, sub) {
+  function productRow(x, sub, at) {
     var r = rowOf(x.id), on = !!(r && !r.bought);
     return swipeRow("", [
-      pic(x), el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), el("div", { class: "small quiet", text: sub })),
+      pic(x), el("div", { class: "grow" }, el("div", { class: "title", text: itemName(x) }), sub ? el("div", { class: "small quiet", text: sub }) : null),
       on ? qtyControl(x, r) : null,
-      el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x); } },
+      el("button", { class: "tick", type: "button", "aria-pressed": String(on), "aria-label": t(on ? "take_off_named" : "add_named", { name: itemName(x) }), click: function () { toggleOnList(x, at); } },
         on ? checkCircle(true) : icon(ICONS.plus, 22))],
-      function () { toggleOnList(x); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); }, on);
+      function () { toggleOnList(x, at); }, function () { openSwipeStore(x); }, S.sheet ? null : function () { openItem(x); }, on);
   }
+  // The panel for adding to the list: every product, or one store's own products when it is opened from that store's plus (build 48).
+  function openAdd(at) { S.note = ""; S.form = { q: "", at: at || "*" }; S.sheet = { kind: "shopadd" }; render(); }
   // One store's card. With that one store chosen, its items are grouped by aisle, in the store's order of aisles.
   function storeCard(k, rows, one) {
     var s = storeOf(k), aisles = (s && s.aisles) || [];
@@ -2337,7 +2340,8 @@
     } else body = open.sort(byRow).concat(got.sort(byRow)).map(shopRowEl);
     return el("section", { class: "card" + (k ? "" : " attention") },
       el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }),
-        el("div", { class: "card-tools" }, aboutCost(open), el("span", { class: "chip", text: String(open.length) }))),
+        el("div", { class: "card-tools" }, aboutCost(open), el("span", { class: "chip", text: String(open.length) }),
+          k ? el("button", { class: "btn card-plus", type: "button", "aria-label": t("add_to_store", { store: k }), click: function () { openAdd(k); } }, icon(ICONS.plus, 20)) : null)),
       body);
   }
   function shopList(v) {
@@ -2415,11 +2419,12 @@
     var main = tab === "receipts" ? [t("add_receipt"), function () { receiptFile.click(); }]
       : tab === "items" ? [t("add_product"), function () { openItem(null); }]
       : tab === "stores" ? [t("add_store"), function () { openStore(null); }]
-      : [t("add_to_list"), function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "shopadd" }; render(); }];
+      : [t("add_to_list"), function () { openAdd(S.shopStore !== "*" && S.shopStore !== "" ? S.shopStore : "*"); }];
+    var plus = tab === "list";                  // on the list the main button is a plus, with no words (build 48)
     return [
       header(t("area_Family"), t("shopping")),
       el("main", { class: "main with-nav" },
-        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: main[0], click: main[1] }),
+        el("div", { class: "btn-row span" }, el("button", { class: "btn main-action" + (plus ? " plus-only" : ""), type: "button", disabled: !v, "aria-label": plus ? main[0] : null, text: plus ? null : main[0], click: main[1] }, plus ? icon(ICONS.plus, 24) : null),
           tab === "list" ? el("button", { class: "btn bought-btn", type: "button", disabled: !v, click: function () { boughtFile.click(); } }, icon(ICONS.camera, 24), el("span", { text: t("what_i_bought") })) : null),
         el("div", { class: "seg seg-4" }, seg("list", t("shop_list")), seg("items", t("products")), seg("stores", t("stores")), seg("receipts", t("receipts"))),
         v ? (tab === "receipts" ? shopReceipts() : (tab === "items" ? shopItems(v) : (tab === "stores" ? shopStores(v) : shopList(v)))) : null)
@@ -3347,18 +3352,27 @@
     }
     if (sh.kind === "shopadd") {
       var q = (S.form.q || "").trim(), ql = q.toLowerCase();
-      var found = S.shop.items.filter(function (x) { return x.active && (!ql || (x.name + " " + x.nameEs).toLowerCase().indexOf(ql) > -1); }).sort(bySort);
+      var shops = openStores(), at = shops.indexOf(S.form.at) > -1 ? S.form.at : "*";
+      // With one store chosen: that store's own products (main or backup); a search looks through every product. What is added goes on that store's list.
+      var found = S.shop.items.filter(function (x) { return x.active && (ql ? (x.name + " " + x.nameEs).toLowerCase().indexOf(ql) > -1 : (at === "*" || x.store === at || x.backup === at)); }).sort(bySort);
       var exact = S.shop.items.some(function (x) { return x.name.toLowerCase() === ql; });
       var lastCat = null;
+      var where = function (x) {
+        if (at === "*") return x.store || t("needs_store");
+        var r = rowOf(x.id);
+        if (r && !r.bought && r.store !== at) return t("on_list") + " · " + (r.store || t("needs_store"));
+        return aisleAt(x, at);
+      };
       return [
-        el("h2", { text: t("add_to_list") }),
+        el("h2", { text: at === "*" ? t("add_to_list") : at }),
+        shops.length > 1 ? smallPills([["*", t("all_stores")]].concat(shops.map(function (n) { return [n, n]; })), at, function (n) { S.form.at = at === n ? "*" : n; S.note = ""; render(); }, true) : null,
         el("input", { id: "shop-search", type: "text", "aria-label": t("search"), placeholder: t("search"), autocomplete: "off", value: S.form.q || "", input: function (e) { S.form.q = e.target.value; S.note = ""; render(); } }),
         el("div", { class: "note", role: "status", text: S.note }),
-        q && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_product", { name: q }), click: function () { openItem(null, q, true); } }) : null,
+        q && !exact ? el("button", { class: "btn wide", type: "button", text: t("new_product", { name: q }), click: function () { openItem(null, q, true, at === "*" ? "" : at); } }) : null,
         el("div", null, found.map(function (x) {
           var head = x.category !== lastCat ? el("div", { class: "room", text: pcat(x.category) }) : null;
           lastCat = x.category;
-          return [head, productRow(x, x.store || t("needs_store"))];
+          return [head, productRow(x, where(x), at === "*" ? "" : at)];
         })),
         el("button", { class: "btn wide", type: "button", text: t("done"), click: closeSheet })
       ];
