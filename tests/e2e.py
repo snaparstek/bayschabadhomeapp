@@ -14,7 +14,7 @@ def shot(page, name):
 def go_people(page):   # People sits under More since build 36
     page.get_by_role("navigation").get_by_role("button", name="More").click(); page.locator(".more-tile", has_text="People").click()
 def go_tasks(page):    # Tasks sits under More since build 44; the bottom bar holds My day, Kitchen, Shopping and Children
-    page.get_by_role("navigation").get_by_role("button", name="More").click(); page.locator(".more-tile", has_text="Tasks").click()
+    page.get_by_role("navigation").get_by_role("button", name="Tasks").click()
 def pin(page, digits):
     for d in digits: page.get_by_role("button", name=d, exact=True).click()
 
@@ -94,9 +94,9 @@ with sync_playwright() as p:
         if date: a.get_by_label("Date").fill(date)
         sheet.get_by_role("button", name="Save").click()
         expect(a.get_by_role("main").get_by_text(title)).to_be_visible()
-    expect(a.get_by_role("navigation").get_by_role("button")).to_have_text(["My day", "Kitchen", "Shopping", "Children", "More"])
-    a.get_by_role("navigation").get_by_role("button", name="More").click(); expect(a.locator(".more-tile")).to_have_text(["Tasks", "Family", "Guests", "People"]); shot(a, "12b-more")
-    go_tasks(a); expect(a.get_by_role("navigation").get_by_role("button", name="More")).to_have_attribute("aria-current", "page")
+    expect(a.locator(".nav button")).to_have_text(["Tasks", "Kitchen", "Shopping", "Kids", "More"]); expect(a.locator(".head").get_by_role("button", name="My day")).to_be_visible()
+    a.get_by_role("navigation").get_by_role("button", name="More").click(); expect(a.locator(".more-tile")).to_have_text(["Family", "Guests", "People", "Notifications"]); shot(a, "12b-more")
+    go_tasks(a); expect(a.get_by_role("navigation").get_by_role("button", name="Tasks")).to_have_attribute("aria-current", "page")
     ok("the bottom bar holds My day, Kitchen, Shopping and Children; Tasks opens from More")
     add_task("Take out the recycling", "Sacar el reciclaje", "Cleaning", "Dov", "Every day")
     add_task("Sweep the porch", "Barrer el porche", "Cleaning", "Rosa", "Every day")
@@ -165,7 +165,7 @@ with sync_playwright() as p:
     assert a.locator("section.card.blue").count() == 1, "the Bays Chabad card is blue"
     ok("an admin builds the task library; the Bays Chabad card leans blue")
 
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
     expect(a.get_by_text("0 of 2 done")).to_be_visible()
     a.get_by_role("button", name="Mark done: Take out the recycling").click()
     expect(a.get_by_text("1 of 2 done")).to_be_visible()
@@ -186,7 +186,8 @@ with sync_playwright() as p:
     a.reload(); expect(a.get_by_text("1 of 2 done")).to_be_visible()
     ok("an admin's day shows cards by category; marking done is kept")
     a.get_by_role("button", name="This week").click()
-    expect(a.get_by_text("Shabbos", exact=True)).to_be_visible(); shot(a, "15-week")
+    expect(a.locator(".week-strip button")).to_have_count(7); a.locator(".week-strip button").last.click()      # the week is a strip of its days (build 49): one day shows at a time
+    expect(a.get_by_text("Shabbos", exact=True)).to_be_visible(); shot(a, "15-week"); a.locator(".week-strip").get_by_role("button", name="Monday 14").click()
     expect(a.get_by_role("heading", name="Monday 14")).to_contain_text("4 Teves"); expect(a.get_by_text("Monday, December 14 · 4 Teves")).to_be_visible()
     ok("Hebrew dates show beside the English ones")
     a.get_by_role("button", name="Today", exact=True).click()
@@ -273,7 +274,7 @@ with sync_playwright() as p:
     a.get_by_role("navigation").get_by_role("button", name="Shopping").click()
     asked = a.locator("section.attention").filter(has=a.get_by_role("heading", name="Asked for")); expect(asked.get_by_text("Detergente")).to_be_visible(); shot(a, "35-asked-for")
     asked.get_by_role("button", name="Decline").click(); expect(a.get_by_role("heading", name="Asked for")).to_have_count(0)
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
     ok("she reports what the house is out of; it waits for an admin on the shopping list")
 
     # --- someone else's link opened on a phone that is signed in
@@ -488,7 +489,7 @@ with sync_playwright() as p:
     ok("a staple keeps how many to have and where it is kept")
 
     # --- children (build 36): children, the program, a chore, a prize, stars, the stars card on a parent's day, the kids' board and the TV
-    a.get_by_role("navigation").get_by_role("button", name="Children").click()
+    a.get_by_role("navigation").get_by_role("button", name="Kids").click()
     expect(a.locator("body.kids-mode")).to_have_count(1)
     a.get_by_role("button", name="Setup", exact=True).click()
     for name in ["Ari", "Bina"]:
@@ -508,11 +509,11 @@ with sync_playwright() as p:
     a.get_by_role("button", name="Give a star: Modeh Ani, Ari").click(); expect(a.get_by_role("button", name="Take back the star: Modeh Ani, Ari")).to_be_visible()
     expect(a.locator(".kid-card", has_text="Ari").get_by_text("★ 1 this week · 1 points")).to_be_visible(); shot(a, "41-stars")
     ok("parents add children, program items, a chore for one child and a prize, and give a star")
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
     card = a.locator(".kids-panel"); expect(card.get_by_role("heading", name="Stars · Morning")).to_be_visible()
     expect(card.get_by_role("button", name="Give a star: Modeh Ani, Bina")).to_be_visible(); expect(card.get_by_text("Modeh Ani")).to_have_count(1); shot(a, "42-stars-card")
     ok("a parent's day shows the stars there are to give now, and not those already given")
-    a.get_by_role("navigation").get_by_role("button", name="Children").click()
+    a.get_by_role("navigation").get_by_role("button", name="Kids").click()
     a.get_by_role("button", name="Setup", exact=True).click()
     a.locator(".kid-row", has_text="Kids' board").get_by_role("button", name="Make a link").click()
     a.get_by_role("button", name="Copy").click(); board_link = a.evaluate("navigator.clipboard.readText()")
@@ -550,12 +551,16 @@ with sync_playwright() as p:
     dlg.get_by_label("Who").fill("Zeidy"); dlg.get_by_label("Day of the month").fill("14"); dlg.get_by_role("button", name="Adar", exact=True).click()
     dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.get_by_text("Tue, Mar 23 · Birthday · 14 Adar")).to_be_visible(); shot(a, "46-dates")
     ok("family lists: an appointment, a return and a birthday by its Hebrew date, each shown by when it comes")
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
     up = a.locator("section.card", has=a.get_by_role("heading", name="Coming up"))
     expect(up.get_by_text("Dentist", exact=True)).to_be_visible(); expect(up.get_by_text("Blue sweater")).to_be_visible(); shot(a, "47-coming-up")
     a.get_by_role("button", name="Today", exact=True).click()
     expect(a.get_by_text("Return: Blue sweater")).to_have_count(0)
-    a.get_by_role("button", name="This week", exact=True).click(); expect(a.get_by_text("Return: Blue sweater")).to_be_visible()
+    a.get_by_role("button", name="This week", exact=True).click()
+    for i in range(7):
+        a.locator(".week-strip button").nth(i).click()
+        if a.get_by_text("Return: Blue sweater").count(): break
+    expect(a.get_by_text("Return: Blue sweater")).to_be_visible()
     a.get_by_role("button", name="Today", exact=True).click()
     ok("the admin's day shows what is coming up; the return is a task on Friday, before its date")
 
@@ -579,7 +584,7 @@ with sync_playwright() as p:
     a.locator("#setup-file").set_input_files("docs/home-icon-512.png"); expect(dlg.locator("img.setup-photo")).to_be_visible()
     dlg.get_by_label("Name").fill("The gate when it is fixed"); dlg.get_by_label("Add a task").fill("gate"); dlg.get_by_role("button", name="Fix the gate").click()
     dlg.get_by_role("button", name="Save", exact=True).click(); expect(a.locator(".sheet")).to_have_count(0); expect(a.get_by_text("The gate when it is fixed")).to_be_visible()
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
     a.get_by_role("button", name="How it should look: Fix the gate").click(); expect(a.get_by_role("dialog").locator("img.setup-photo")).to_be_visible(); shot(a, "49-setup")
     a.get_by_role("dialog").get_by_role("button", name="Close", exact=True).last.click()
     ok("a setup's photo is attached to a task, and the person sees it from the task")
@@ -608,10 +613,10 @@ with sync_playwright() as p:
     shabbos.get_by_text("Cohen family · 5").click(); a.get_by_role("dialog").get_by_role("button", name="Coming", exact=True).click()
     expect(shabbos.get_by_text("Coming", exact=True)).to_be_visible()
     ok("guests: the list pasted in, a Shabbos meal planned with its seats, inviting with a call button, and the answer kept")
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
-    a.get_by_role("navigation").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
+    a.locator(".head").get_by_role("button", name="My day").click()
 
     # --- no link at all
     s = new_phone(); s.goto(BASE); expect(s.get_by_text("Private link needed")).to_be_visible(); shot(s, "12-closed")

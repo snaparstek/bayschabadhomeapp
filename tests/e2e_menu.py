@@ -39,7 +39,7 @@ with sync_playwright() as p:
         c = browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=2); page = c.new_page()
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None); page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto("http://localhost:8790/"); page.evaluate("([s, l]) => { localStorage.setItem('bch_session', s); localStorage.setItem('bch_lang', l); }", [session, lang]); page.reload(); return page
-    a = phone(G); nav = lambda n: a.get_by_role("navigation").get_by_role("button", name=n).click()
+    a = phone(G); nav = lambda n: (a.locator(".head") if n == "My day" else a.get_by_role("navigation")).get_by_role("button", name=n).click()
     nav("Kitchen"); a.get_by_role("button", name="Use a template").click(); dlg = a.get_by_role("dialog")
     dlg.get_by_role("button", name="Put Week 1 in the rotation").click(); expect(dlg.get_by_role("button", name="Take Week 1 out of the rotation")).to_be_visible(); shot(a, "m1-templates")
     dlg.get_by_role("button", name="Close", exact=True).last.click(); nav("My day")
@@ -103,7 +103,7 @@ with sync_playwright() as p:
     # --- quick screens (build 43): with a back end that takes 2 seconds
     a.clock.install(time="2026-12-23T14:00:00Z"); a.wait_for_timeout(500); nav("My day"); a.wait_for_timeout(800); slow(2000); a.reload(); expect(a.get_by_role("heading", name="Good", exact=False)).to_be_visible(timeout=1900); expect(a.get_by_text("On the menu")).to_be_visible(timeout=400)
     for tab, word in [("Kitchen", "Thursday 24"), ("Shopping", "What I bought"), ("Tasks", "Say a task")]:
-        if tab == "Tasks": nav("More"); a.locator(".more-tile", has_text="Tasks").click()      # Tasks sits under More since build 44
+        if tab == "Tasks": nav("Tasks")      # Tasks is on the bar since build 49
         else: nav(tab)
         expect(a.get_by_text(word).first).to_be_visible(timeout=300)
     expect(a.locator(".card.soon")).to_have_count(0); a.wait_for_timeout(5200); made = slow(0); assert made.count("many") == 2 and len(made) <= 6, made

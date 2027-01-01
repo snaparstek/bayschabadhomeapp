@@ -24,9 +24,9 @@ with sync_playwright() as p:
         c = browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=2); page = c.new_page()
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None); page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto("http://localhost:8790/"); page.evaluate("([s, l]) => { localStorage.setItem('bch_session', s); localStorage.setItem('bch_lang', l); }", [session, lang]); page.reload(); return page
-    a = phone(G); nav = lambda n: a.get_by_role("navigation").get_by_role("button", name=n).click()
+    a = phone(G); nav = lambda n: (a.locator(".head") if n == "My day" else a.get_by_role("navigation")).get_by_role("button", name=n).click()
     r = phone(R, "es"); expect(r.get_by_text("Trapear el piso")).to_be_visible(); expect(r.locator(".notice")).to_have_count(0); expect(r.get_by_role("button", name="Avisos")).to_have_count(0)
-    nav("More"); a.get_by_role("button", name="Tasks", exact=True).click(); shot(a, "n1-tasks")
+    nav("Tasks"); shot(a, "n1-tasks")
     a.get_by_role("button", name="Notify Rosa: Mop the floor").click(); dlg = a.get_by_role("dialog"); shot(a, "n2-panel")
     dlg.get_by_label("Message").fill("Before the guests come"); dlg.get_by_role("button", name="Notify", exact=True).click()
     expect(a.get_by_text("Sent to Rosa")).to_be_visible(); expect(a.locator(".sheet")).to_have_count(0); shot(a, "n3-sent")
@@ -38,7 +38,7 @@ with sync_playwright() as p:
     got = post(action="day", session=R); assert [x["status"] for x in got["tasks"] if x["title"] == "Trapear el piso" and x["date"] == got["today"]] == ["done"], got["tasks"]
     a.get_by_role("button", name="Notify Rosa: Mop the floor").click(); expect(dlg.get_by_text("Seen")).to_be_visible(); dlg.get_by_role("button", name="Close", exact=True).last.click()
     ok("Done on the notice ticks the task, and the admin sees that it was seen")
-    nav("My day"); a.locator(".head").get_by_role("button", name="Notifications").click(); expect(dlg.get_by_role("button", name="Pin on top")).to_be_disabled()
+    nav("More"); a.locator(".more-tile", has_text="Notifications").click(); expect(dlg.get_by_role("button", name="Pin on top")).to_be_disabled()
     dlg.get_by_role("button", name="Rosa", exact=True).click(); dlg.get_by_label("Message").press_sequentially("Lock the back door"); expect(dlg.get_by_label("Message")).to_have_value("Lock the back door"); expect(dlg.get_by_label("Message")).to_be_focused()
     dlg.get_by_role("button", name="Pin on top").click(); expect(a.get_by_text("Pinned for Rosa")).to_be_visible(); expect(dlg.get_by_text("Lock the back door")).to_be_visible(); shot(a, "n6-bell")
     dlg.get_by_role("button", name="Close", exact=True).last.click()
@@ -50,7 +50,7 @@ with sync_playwright() as p:
     post(action="notify", session=D, to=g["me"]["id"], text="Call me when you can"); a.reload(); expect(a.locator(".notice")).to_contain_text("Call me when you can"); nav("Shopping"); expect(a.locator(".notice")).to_be_visible()
     a.locator(".notice").get_by_role("button", name="Got it").click(); expect(a.locator(".notice")).to_have_count(0); nav("My day"); a.reload(); expect(a.get_by_role("heading", name="Today")).to_be_visible(); a.wait_for_timeout(500); expect(a.locator(".notice")).to_have_count(0)
     ok("a notice stays over every screen until Got it, between admins too")
-    w = phone(D, "en", (1280, 800)); expect(w.locator(".topbar").get_by_role("button", name="Notifications")).to_be_visible(); post(action="notify", session=G, to=dv, task=van, kind="pin"); post(action="notify", session=G, to=dv, task=van); w.reload(); expect(w.locator(".pin")).to_contain_text("Take the van"); shot(w, "n8-wide")
+    w = phone(D, "en", (1280, 800)); expect(w.locator(".topbar").get_by_role("button", name="My day")).to_be_visible(); post(action="notify", session=G, to=dv, task=van, kind="pin"); post(action="notify", session=G, to=dv, task=van); w.reload(); expect(w.locator(".pin")).to_contain_text("Take the van"); shot(w, "n8-wide")
     clock("2026-12-17T15:00:00Z"); a.reload(); a.get_by_role("button", name="Not done by others").click(); expect(a.get_by_role("button", name="Notify Dov: Return the library books")).to_be_visible(); shot(a, "n9-not-done")
     ok("on a wide screen, and on what someone else did not do")
     assert not [e for e in errors if "favicon" not in e], errors
