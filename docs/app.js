@@ -100,7 +100,7 @@
   };
 
   // ---- talking to the back end
-  var LOOKS = /^(me|who|many|notices|day|tasks|shop|kitchen|kids|upcoming|records|people|staff|trips|events|setups|outLists|guests|outOfItems|manual|myWork|pictures|setupPhoto|guestHistory|listSources|board|language|feedback|sayTask|sayAisles|readBought)$/;
+  var LOOKS = /^(me|who|many|notices|day|tasks|shop|kitchen|kids|upcoming|records|people|staff|trips|events|setups|outLists|guests|outOfItems|manual|myWork|pictures|setupPhoto|guestHistory|listSources|board|language|feedback|sayTask|sayAisles|readBought|readReceipt|receipts|receipt)$/;
   var changes = 0, onTheirWay = 0;          // how many changes were sent, and how many have not been answered yet
   function api(action, data) {
     if (LOOKS.test(action)) return post(action, data);
@@ -126,7 +126,7 @@
 
   // ---- quick screens (build 43): a screen opens at once with what it last showed and is refreshed behind it; several are asked for in one trip.
   // What the screens last showed is kept on the phone, for the person signed in; pay, guests and their phone numbers are not.
-  var VIEWS = { day: "day", kids: "kids", upcoming: "upcoming", myWork: "work", tasks: "library", kitchen: "kitchen", shop: "shop", people: "people", staff: "staff", guests: "guests", notices: "notices" };
+  var VIEWS = { day: "day", kids: "kids", upcoming: "upcoming", myWork: "work", tasks: "library", kitchen: "kitchen", shop: "shop", people: "people", staff: "staff", guests: "guests", notices: "notices", receipts: "receipts" };
   var KEPT = ["day", "kids", "upcoming", "myWork", "tasks", "kitchen", "shop"], TODAYS = ["day", "kids", "upcoming", "myWork"];
   var lookedAt = {};
   function houseToday() { try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); } catch (e) { return ""; } }
@@ -202,7 +202,7 @@
     var known = ["wrong_passphrase", "no_such_admin", "bad_name", "bad_pin", "wrong_pin", "last_admin", "yourself", "bad_title", "no_such_person", "bad_date",
       "store_exists", "item_exists", "no_such_store", "no_such_item", "no_such_row", "bad_week",
       "bad_hours", "week_paid", "bad_time", "bad_rate", "no_such_offer", "no_such_dish", "dish_exists", "empty_menu", "no_such_template",
-      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind", "empty_list", "bad_prep"];
+      "rest_day", "no_such_child", "one_child", "bad_part", "bad_children", "bad_points", "bad_photo", "no_such_prize", "child_exists", "bad_choice", "bad_number", "bad_hebrew_date", "bad_kind", "empty_list", "bad_prep", "bad_store", "bad_amount"];
     if (j.error === "day_off") return t("day_off_err");
     if (/^missing_/.test(j.error || "")) return t("missing");
     return known.indexOf(j.error) > -1 ? t(j.error) : t("failed");
@@ -1990,6 +1990,109 @@
         } }))
     ];
   }
+  // ---- receipts (owner, January 1, 2027; build 47): a picture of a receipt is read into its lines, looked over and kept. What was
+  // paid gives each product its price, shown on the list with a sum for each store.
+  function rowCost(r) {
+    var p = S.shop && S.shop.prices && S.shop.prices[r.item], m = /^\s*(\d{1,2})(?![\d\/.,:])/.exec(r.quantity || "");
+    return p ? p.each * (m ? +m[1] : 1) : null;
+  }
+  function aboutCost(rows) {
+    var sum = 0, any = false;
+    rows.forEach(function (r) { var c = rowCost(r); if (c !== null) { sum += c; any = true; } });
+    return any ? el("span", { class: "small quiet", text: t("about_money", { sum: money(sum) }) }) : null;
+  }
+  function loadReceipts() { return look([["receipts"]]).catch(never); }
+  var receiptFile = el("input", { id: "receipt-file", class: "hidden-file", type: "file", accept: "image/*", tabindex: "-1", "aria-hidden": "true", change: function () {
+    var file = receiptFile.files && receiptFile.files[0];
+    receiptFile.value = "";
+    if (!file) return;
+    var sh = { kind: "receipt", lines: [], reading: true };
+    S.sheet = sh; S.form = { store: "", date: "", total: "" }; S.note = ""; render();
+    var stop = function (note) { sh.reading = false; S.note = note; render(); };
+    shrinkBig(file, function (d) {
+      if (!d) return stop(t("bad_photo"));
+      api("readReceipt", { image: d }).then(function (j) {
+        if (S.sheet !== sh) return;
+        if (!j.ok) return stop(errorText(j));
+        sh.lines = j.lines.map(function (l) { l.product = true; return l; }); sh.file = j.file; sh.today = j.today; sh.tax = j.tax;
+        S.form = { store: j.store, date: j.today, total: j.total.toFixed(2) };
+        stop(sh.lines.length ? "" : t("nothing_seen"));
+      }).catch(function () { stop(t("no_answer")); });
+    }, 2200);
+  } });
+  document.body.appendChild(receiptFile);
+  function receiptLine(l, tools) {
+    var name = S.lang === "es" && l.nameEs ? l.nameEs : l.name, many = l.quantity !== 1 ? t("n_at", { n: l.quantity, each: money(l.amount / l.quantity) }) : "";
+    return el("div", { class: "ing-line receipt-line" }, pic({ id: l.item, pic: l.pic }),
+      el("div", { class: "grow" }, el("div", { class: "title", text: name }), many ? el("div", { class: "small quiet", text: many }) : null),
+      tools, el("span", { class: "price", text: money(l.amount) }));
+  }
+  function receiptBody(sh) {
+    var rf = S.form, names = openStores().slice();
+    if (rf.store && names.indexOf(rf.store) < 0) names.unshift(rf.store);
+    if (sh.reading) return [el("h2", { text: t("receipt") }), el("div", { class: "row quiet", role: "status", text: t("reading_picture") }), el("button", { class: "btn wide", type: "button", text: t("close"), click: closeSheet })];
+    return [
+      el("h2", { text: t("receipt") }),
+      pills(names.map(function (n) { return [n, n]; }), rf.store, function (n) { rf.store = n; render(); }),
+      el("input", { id: "receipt-date", type: "date", "aria-label": t("receipt_date"), max: sh.today || "", value: rf.date || "", input: function (e) { rf.date = e.target.value; } }),
+      sh.lines.map(function (l, i) {
+        return receiptLine(l, [
+          l.item ? (l.onList ? el("span", { class: "chip", text: t("on_list") }) : null)
+            : el("button", { class: "chip chip-btn", type: "button", "aria-pressed": String(!!l.product), text: t(l.product ? "new_word" : "not_product"), click: function () { l.product = !l.product; render(); } }),
+          el("button", { class: "tick", type: "button", "aria-label": t("remove_item", { item: l.name }), click: function () { sh.lines.splice(i, 1); render(); } }, icon(["M6 6l12 12", "M18 6L6 18"], 18))]);
+      }),
+      sh.lines.length ? el("div", { class: "ing-line receipt-total" }, el("label", { class: "grow title", for: "receipt-total", text: t("total") }),
+        el("input", { id: "receipt-total", type: "text", inputmode: "decimal", autocomplete: "off", value: rf.total || "", input: function (e) { rf.total = e.target.value; } })) : null,
+      el("div", { class: "note", role: "status", text: S.note }),
+      el("button", { class: "btn wide", type: "button", text: t("another_picture"), click: function () { receiptFile.click(); } }),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn", type: "button", text: t("close"), click: closeSheet }),
+        el("button", { class: "btn main-action", type: "button", disabled: S.busy || !sh.lines.length || !rf.store || !rf.date, text: t("save"), click: function () {
+          S.note = "";
+          shopDo("saveReceipt", { file: sh.file, store: rf.store, date: rf.date, total: rf.total, tax: sh.tax, lines: sh.lines.map(function (l) {
+            return { text: l.text, item: l.item, name: l.item ? "" : l.name, product: l.product, quantity: l.quantity, amount: l.amount };
+          }) }, function (j) {
+            if (!j.ok) { S.note = errorText(j); return; }
+            S.sheet = null; S.form = {}; S.shopTab = "receipts"; loadReceipts(); toast(t("receipt_saved"));
+          });
+        } }))
+    ];
+  }
+  function openReceipt(x) {
+    var sh = { kind: "receiptView", head: x };
+    S.note = ""; S.sheet = sh; render();
+    api("receipt", { id: x.id }).then(function (j) { if (S.sheet !== sh) return; if (j.ok) sh.data = j; else S.note = errorText(j); render(); }).catch(function () { if (S.sheet === sh) { S.note = t("no_answer"); render(); } });
+  }
+  function receiptViewBody(sh) {
+    var x = sh.data || sh.head;
+    return [
+      el("h2", { text: x.store }),
+      el("div", { class: "small quiet", text: [niceDate(x.date, { weekday: "long", month: "long", day: "numeric" }), x.by].filter(String).join(" · ") }),
+      sh.data ? sh.data.lines.map(function (l) { return receiptLine(l, null); }) : el("div", { class: "row quiet", role: "status", text: S.note || "…" }),
+      x.tax ? el("div", { class: "ing-line receipt-line" }, el("span", { class: "grow quiet", text: t("tax") }), el("span", { class: "price", text: money(x.tax) })) : null,
+      el("div", { class: "ing-line receipt-total" }, el("span", { class: "grow title", text: t("total") }), el("span", { class: "price title", text: money(x.total) })),
+      sh.data && sh.data.photo ? el("a", { class: "btn wide link-btn", href: sh.data.photo, target: "_blank", rel: "noopener", text: t("photo") }) : null,
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn", type: "button", text: t(sh.sure ? "remove_for_sure" : "remove"), click: function () {
+          if (!sh.sure) { sh.sure = true; return render(); }
+          S.sheet = null;
+          api("removeReceipt", { id: x.id }).then(function (j) { if (j.ok) S.receipts = j; loadShop(); render(); }).catch(never);
+          render();
+        } }),
+        el("button", { class: "btn main-action", type: "button", text: t("close"), click: closeSheet }))
+    ];
+  }
+  function shopReceipts() {
+    var v = S.receipts;
+    if (!v) return null;
+    return el("section", { class: "card" },
+      el("div", { class: "card-top" }, el("h2", { text: t("this_month") }), el("span", { class: "price title", text: money(v.spent) })),
+      v.list.length ? v.list.map(function (x) {
+        return el("button", { class: "row row-btn", type: "button", click: function () { openReceipt(x); } },
+          el("div", { class: "grow" }, el("div", { class: "title", text: x.store }), el("div", { class: "small quiet", text: niceDate(x.date, { month: "short", day: "numeric" }) + " · " + t("n_items", { n: x.items }) })),
+          el("span", { class: "price", text: money(x.total) }));
+      }) : el("div", { class: "row quiet", text: t("empty_list") }));
+  }
   function openStore(s) {
     S.note = "";
     S.form = s ? { oldName: s.name, name: s.name, group: s.group, active: s.active } : { name: "", group: "main", active: true };
@@ -2202,6 +2305,7 @@
         shopDo("shopRow", { id: r.id, op: r.bought ? "bought" : "unbought" });
       } }, checkCircle(r.bought)), pic(x),
       el("div", { class: "grow" }, el("div", { class: "title", text: name }), sub ? el("div", { class: "small quiet", text: sub }) : null),
+      rowCost(r) === null ? null : el("span", { class: "price", text: money(rowCost(r)) }),
       el("button", { class: "tick", type: "button", "aria-label": t("more_about", { title: name }), click: function () {
         S.note = ""; S.form = { quantity: r.quantity, newAisle: "" }; S.sheet = { kind: "shoprow", row: r }; render();
       } }, icon(ICONS.dots, 22))], null, x ? function () { openSwipeStore(x); } : null);
@@ -2233,7 +2337,7 @@
     } else body = open.sort(byRow).concat(got.sort(byRow)).map(shopRowEl);
     return el("section", { class: "card" + (k ? "" : " attention") },
       el("div", { class: "card-top" }, el("h2", { text: k || t("needs_store") }),
-        el("div", { class: "card-tools" }, el("span", { class: "chip", text: String(open.length) }))),
+        el("div", { class: "card-tools" }, aboutCost(open), el("span", { class: "chip", text: String(open.length) }))),
       body);
   }
   function shopList(v) {
@@ -2307,8 +2411,9 @@
   function shopScreen() {
     var v = S.shop, tab = S.shopTab || "list";
     if (v && S.shopStore !== "*" && S.shopStore !== "" && openStores().indexOf(S.shopStore) < 0) { S.shopStore = "*"; store.set("shopStore", "*"); }
-    function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.shopTab = id; render(); } }); }
-    var main = tab === "items" ? [t("add_product"), function () { openItem(null); }]
+    function seg(id, label) { return el("button", { type: "button", "aria-pressed": String(tab === id), text: label, click: function () { S.shopTab = id; if (id === "receipts") loadReceipts(); render(); } }); }
+    var main = tab === "receipts" ? [t("add_receipt"), function () { receiptFile.click(); }]
+      : tab === "items" ? [t("add_product"), function () { openItem(null); }]
       : tab === "stores" ? [t("add_store"), function () { openStore(null); }]
       : [t("add_to_list"), function () { S.note = ""; S.form = { q: "" }; S.sheet = { kind: "shopadd" }; render(); }];
     return [
@@ -2316,8 +2421,8 @@
       el("main", { class: "main with-nav" },
         el("div", { class: "btn-row span" }, el("button", { class: "btn main-action", type: "button", disabled: !v, text: main[0], click: main[1] }),
           tab === "list" ? el("button", { class: "btn bought-btn", type: "button", disabled: !v, click: function () { boughtFile.click(); } }, icon(ICONS.camera, 24), el("span", { text: t("what_i_bought") })) : null),
-        el("div", { class: "seg" }, seg("list", t("shop_list")), seg("items", t("products")), seg("stores", t("stores"))),
-        v ? (tab === "items" ? shopItems(v) : (tab === "stores" ? shopStores(v) : shopList(v))) : null)
+        el("div", { class: "seg seg-4" }, seg("list", t("shop_list")), seg("items", t("products")), seg("stores", t("stores")), seg("receipts", t("receipts"))),
+        v ? (tab === "receipts" ? shopReceipts() : (tab === "items" ? shopItems(v) : (tab === "stores" ? shopStores(v) : shopList(v)))) : null)
     ];
   }
   // Two people can shop at once in different stores: the list refreshes itself while it is open.
@@ -3259,6 +3364,8 @@
       ];
     }
     if (sh.kind === "bought") return boughtBody(sh);
+    if (sh.kind === "receipt") return receiptBody(sh);
+    if (sh.kind === "receiptView") return receiptViewBody(sh);
     if (sh.kind === "item") {
       var f = S.form;
       var names = S.shop.stores.filter(function (s) { return s.active || s.name === f.store || s.name === f.backup; }).map(function (s) { return s.name; });

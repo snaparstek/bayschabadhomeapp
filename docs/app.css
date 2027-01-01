@@ -403,3 +403,14 @@ body.blue .avatar, body.blue .btn.main-action, body.blue .seg button[aria-presse
 @keyframes notice-in { from { transform: translateY(-120%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .notice { animation: none; } }
 .sent .row > svg { flex: none; color: var(--accent); }
+/* receipts, and what things cost on the shopping list (build 47) */
+.price { flex: none; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--ink); }
+.seg.seg-4 button { font-size: 13.5px; padding: 0 4px; }
+.receipt-line { min-height: 50px; }
+.receipt-total { border-bottom: 0; }
+.receipt-total input[type="text"] { width: 110px; text-align: right; }
+.chip-btn { border: 1px solid var(--line); min-height: 32px; }
+.chip-btn[aria-pressed="true"] { background: var(--tag); color: var(--tag-ink); border-color: transparent; }
+.row-btn { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; }
+.link-btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+#receipt-date { width: 100%; }
